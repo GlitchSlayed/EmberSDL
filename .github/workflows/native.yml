@@ -63,6 +63,7 @@ jobs:
         with:
           release: '10.1'
           usesh: true
+          cache-after-prepare: true
           prepare: |
             /usr/sbin/pkg_add pkgin
             /usr/pkg/bin/pkgin -y install cmake ninja-build pkgconf git
