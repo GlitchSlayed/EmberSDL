@@ -33,5 +33,7 @@ class BatchJavaSmoke {
   }
   Callbacks.glfwFreeCallbacks(w);GLFW.glfwDestroyWindow(w);GLFW.glfwTerminate();
   System.out.println(compatibility?"PASS Ixeris policy: legacy callback delivery, no batch ownership, JVM override bypassed":"PASS Java batch drain: 8000 ordered direct callbacks");
+  System.out.flush();
+  System.exit(0);
  }
 }
