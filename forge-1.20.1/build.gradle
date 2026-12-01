@@ -1,0 +1,38 @@
+plugins { id 'net.neoforged.moddev.legacyforge' }
+ext.minecraftVersion = '1.20.1'
+ext.loaderName = 'forge'
+apply from: rootProject.file('gradle/platform.gradle')
+legacyForge {
+    version = '1.20.1-47.4.29'
+    runs { client { client() }; server { server() } }
+    mods { sdlbackport { sourceSet(sourceSets.main) } }
+}
+dependencies {
+    annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
+    compileOnly 'net.minecraftforge:fmlearlydisplay:1.20.1-47.4.29'
+}
+mixin {
+    add sourceSets.main, 'ember-sdl.refmap.json'
+    config 'ember-sdl.mixins.json'
+}
+// Reobfuscate the game-layer companion, not just the SERVICE-layer shell.
+def companion = tasks.register('companionJar', Jar) {
+    dependsOn tasks.named('classes')
+    archiveFileName = 'companion.jar'
+    destinationDirectory = layout.buildDirectory.dir('companion')
+    from(sourceSets.main.output.classesDirs) { include 'dev/sdlbackport/*.class', 'dev/sdlbackport/mixin/**', 'ember-sdl.refmap.json' }
+    from(layout.buildDirectory.file('mixin/ember-sdl.refmap.json'))
+    from(sourceSets.main.output.resourcesDir) { include 'META-INF/mods.toml', 'assets/**', 'ember-sdl.mixins.json', 'ember-sdl.refmap.json' }
+    manifest.attributes('Automatic-Module-Name':'dev.sdlbackport.companion', 'FMLModType':'MOD', 'MixinConfigs':'ember-sdl.mixins.json')
+}
+obfuscation { reobfuscate(companion, sourceSets.main) }
+tasks.named('jar') {
+    manifest.attributes('Automatic-Module-Name':'dev.sdlbackport.bootstrap', 'FMLModType':'LIBRARY')
+    exclude 'dev/sdlbackport/*.class', 'dev/sdlbackport/mixin/**', 'assets/**', 'ember-sdl*.json', 'META-INF/mods.toml'
+    from(tasks.named('reobfCompanionJar')) { into 'META-INF/sdlbackport'; rename { 'companion.jar' } }
+}
+// A companion is an internal artifact, never a second installable mod download.
+tasks.named('reobfCompanionJar') {
+    destinationDirectory = layout.buildDirectory.dir('companion/remapped')
+    archiveFileName = 'companion.jar'
+}

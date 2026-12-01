@@ -1,0 +1,48 @@
+plugins { id 'net.neoforged.moddev' }
+ext.minecraftVersion = '1.21.1'
+ext.loaderName = 'neoforge'
+apply from: rootProject.file('gradle/platform.gradle')
+neoForge {
+    version = '21.1.268'
+    parchment { minecraftVersion = '1.21.1'; mappingsVersion = '2024.11.17' }
+    runs { client { client() }; server { server() } }
+    mods { sdlbackport { sourceSet(sourceSets.main) } }
+}
+dependencies {
+    compileOnly('net.caffeinemc:sodium-neoforge-api:0.8.13+mc1.21.1') { transitive = false }
+    testImplementation('net.neoforged.fancymodloader:loader:4.0.45') { transitive = false }
+}
+sourceSets.test.compileClasspath += sourceSets.main.compileClasspath
+sourceSets.test.runtimeClasspath += sourceSets.main.compileClasspath
+def metadata = tasks.register('generateModMetadata', ProcessResources) {
+    inputs.property('modVersion', project.version)
+    from 'src/main/templates'
+    expand(mod_id:'sdlbackport', mod_name:'Ember SDL', mod_license:'MIT', mod_version:project.version, loader_version_range:'[1,)')
+    into layout.buildDirectory.dir('generated/modMetadata')
+}
+neoForge.ideSyncTask metadata
+def companion = tasks.register('companionJar', Jar) {
+    dependsOn tasks.named('classes'), metadata
+    archiveFileName = 'companion.jar'
+    destinationDirectory = layout.buildDirectory.dir('companion')
+    from(sourceSets.main.output.classesDirs) { include 'dev/sdlbackport/*.class', 'dev/sdlbackport/mixin/**' }
+    from(metadata)
+    from(sourceSets.main.output.resourcesDir) { include 'assets/**', 'ember-sdl.mixins.json' }
+    manifest.attributes('Automatic-Module-Name':'dev.sdlbackport.companion', 'FMLModType':'MOD')
+}
+tasks.named('jar') {
+    manifest.attributes('Automatic-Module-Name':'dev.sdlbackport.bootstrap', 'FMLModType':'LIBRARY')
+    exclude 'dev/sdlbackport/*.class', 'dev/sdlbackport/mixin/**', 'assets/**', 'ember-sdl.mixins.json'
+    from(companion) { into 'META-INF/sdlbackport' }
+}
+['ixerisCompatibilityTest':'dev.sdlbackport.IxerisCompatibilityTest', 'bootstrapTest':'dev.sdlbackport.bootstrap.BootstrapTest', 'sodiumConfigTest':'dev.sdlbackport.SodiumConfigTest'].each { taskName, entry ->
+    tasks.register(taskName, JavaExec) {
+        dependsOn tasks.named('testClasses')
+        classpath = sourceSets.test.runtimeClasspath
+        mainClass = entry
+    }
+    tasks.named('check') { dependsOn taskName }
+}
+tasks.named('test') { failOnNoDiscoveredTests = false }
+
+sourceSets.main.resources.setSrcDirs(['src/main/resources', rootProject.file('common/src/main/resources')])

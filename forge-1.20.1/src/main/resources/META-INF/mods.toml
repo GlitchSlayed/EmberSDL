@@ -1,0 +1,24 @@
+modLoader="javafml"
+loaderVersion="[47,)"
+license="MIT"
+[[mods]]
+modId="sdlbackport"
+version="${mod_version}"
+displayName="Ember SDL"
+authors="GlitchSlayed"
+logoFile="assets/sdlbackport/textures/gui/logo.png"
+logoBlur=false
+displayTest="IGNORE_ALL_VERSION"
+description="SDL3 window and input backend with Wayland-aware fullscreen, presentation settings and optional batched input. By GlitchSlayed."
+[[dependencies.sdlbackport]]
+modId="forge"
+mandatory=true
+versionRange="[47.4.29,)"
+ordering="NONE"
+side="BOTH"
+[[dependencies.sdlbackport]]
+modId="minecraft"
+mandatory=true
+versionRange="[1.20.1]"
+ordering="NONE"
+side="BOTH"

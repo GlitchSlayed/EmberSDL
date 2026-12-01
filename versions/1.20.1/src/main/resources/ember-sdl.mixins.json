@@ -1,0 +1,16 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "package": "dev.sdlbackport.mixin",
+  "compatibilityLevel": "JAVA_17",
+  "refmap": "ember-sdl.refmap.json",
+  "client": [
+    "InputBatchMixin",
+    "EventPollMixin",
+    "IxerisInputMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 0
+  },
+  "plugin": "dev.sdlbackport.EmberMixinPlugin"
+}

@@ -1,0 +1,17 @@
+{
+  "ember_sdl.page": "Window & Presentation",
+  "ember_sdl.fullscreen": "Fullscreen display",
+  "ember_sdl.fullscreen.tooltip": "Choose where fullscreen opens. Auto follows the current display on Wayland and Minecraft elsewhere. Primary uses the compositor's primary display. Applies the next time you enter fullscreen.",
+  "ember_sdl.display.auto": "Auto",
+  "ember_sdl.display.current": "Current display",
+  "ember_sdl.display.primary": "Primary display",
+  "ember_sdl.display.minecraft": "Minecraft choice",
+  "ember_sdl.adaptive": "Adaptive VSync",
+  "ember_sdl.adaptive.tooltip": "When Minecraft VSync is enabled, request adaptive synchronization and fall back to ordinary VSync if unsupported. Late frames may tear. Does not enable VRR or override Minecraft's VSync toggle.",
+  "ember_sdl.queue": "GPU queue limit (experimental)",
+  "ember_sdl.queue.tooltip": "Wait for the current frame's GPU rendering after each swap. May reduce render-ahead latency at the cost of FPS. Does not limit compositor buffering. Automatically falls back after fence failure or timeout. Off by default.",
+  "ember_sdl.status": "Backend Status & Fallback Settings",
+  "ember_sdl.batch": "Batched input (experimental)",
+  "ember_sdl.batch.tooltip": "Dispatch owned keyboard/mouse callbacks directly in Java, avoiding native-to-Java upcalls. Uses a per-event native safety check. Text, window events, replaced callbacks and wait polling retain compatibility dispatch. Off by default; performance and mod compatibility require testing.",
+  "ember_sdl.batch.ixeris": "Managed by Ixeris for this launch. Ember batch polling is bypassed to preserve Ixeris thread routing. Your saved preference is retained."
+}

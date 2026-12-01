@@ -1,0 +1,32 @@
+apply plugin: 'java-library'
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+java.withSourcesJar()
+base.archivesName = "EmberSDL-${minecraftVersion}-${loaderName}"
+sourceSets.main {
+    java.srcDirs rootProject.file('common/src/main/java'), rootProject.file('common/src/client/java'), rootProject.file("versions/${minecraftVersion}/src/main/java")
+    resources.srcDirs rootProject.file('common/src/main/resources'), rootProject.file("versions/${minecraftVersion}/src/main/resources")
+}
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = minecraftVersion == '1.20.1' ? 17 : 21
+}
+tasks.named('processResources') {
+    inputs.property('modVersion', project.version)
+    filesMatching(['fabric.mod.json', 'META-INF/mods.toml', 'META-INF/neoforge.mods.toml']) {
+        expand(mod_version: project.version)
+    }
+}
+tasks.named('jar') {
+    from(rootProject.file('native/dist')) { into 'natives' }
+    from(rootProject.file('native/platforms.properties')) { into 'META-INF/ember-sdl' }
+    from(rootProject.file('LICENSE'))
+    from(rootProject.file('native/licenses')) { into 'META-INF/licenses' }
+    if (providers.gradleProperty('nativeRelease').isPresent()) dependsOn rootProject.tasks.named('verifyReleaseNatives')
+}
+
+tasks.named('jar') {
+    if (loaderName != 'fabric') archiveClassifier = providers.gradleProperty('nativeRelease').isPresent() ? '' : 'local'
+}
+plugins.withId('fabric-loom') {
+    tasks.named('remapJar') { archiveClassifier = providers.gradleProperty('nativeRelease').isPresent() ? '' : 'local' }
+}

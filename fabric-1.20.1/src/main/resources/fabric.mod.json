@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "id": "sdlbackport",
+  "version": "${mod_version}",
+  "name": "Ember SDL",
+  "description": "SDL3 window and input backend with Wayland-aware fullscreen, configurable presentation and optional batched input. By GlitchSlayed.",
+  "authors": [
+    "GlitchSlayed"
+  ],
+  "license": "MIT",
+  "icon": "assets/sdlbackport/textures/gui/logo.png",
+  "environment": "client",
+  "entrypoints": {
+    "preLaunch": [
+      "dev.sdlbackport.fabric.EmberPreLaunch"
+    ],
+    "client": [
+      "dev.sdlbackport.fabric.EmberFabric"
+    ],
+    "modmenu": [
+      "dev.sdlbackport.fabric.EmberModMenu"
+    ]
+  },
+  "mixins": [
+    "ember-sdl.mixins.json"
+  ],
+  "depends": {
+    "fabricloader": ">=0.18.4",
+    "minecraft": "1.20.1",
+    "java": ">=17"
+  },
+  "suggests": {
+    "modmenu": "*"
+  }
+}

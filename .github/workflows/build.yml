@@ -1,0 +1,30 @@
+name: Source checks
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: temurin
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build all four variants and run Java checks
+        run: chmod +x gradlew && ./gradlew build
+      - name: Check production metadata, remapping and class versions
+        run: python3 tools/verify-artifacts.py
+      - name: Native test prerequisites
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build libegl1 libgl1-mesa-dri
+      - name: Offscreen native tests (not release binaries)
+        run: |
+          cmake -S native -B native/build -G Ninja -DSDL_BACKPORT_TESTS=ON -DSDL_UNIX_CONSOLE_BUILD=ON -DSDL_X11=OFF -DSDL_WAYLAND=OFF
+          cmake --build native/build --parallel 4
+          ctest --test-dir native/build --output-on-failure
+          python3 native/tests/smoke.py
+          python3 native/tests/batch_java_smoke.py native/build/libglfw_sdl.so

@@ -1,0 +1,35 @@
+plugins {
+    id 'base'
+    id 'net.neoforged.moddev' version '2.0.149' apply false
+    id 'net.neoforged.moddev.legacyforge' version '2.0.149' apply false
+    id 'fabric-loom' version '1.16.3' apply false
+}
+allprojects {
+    group = rootProject.mod_group_id
+    version = rootProject.mod_version
+    repositories {
+        mavenCentral()
+        maven { url = 'https://maven.caffeinemc.net/releases'; content { includeGroup 'net.caffeinemc' } }
+        maven { url = 'https://maven.terraformersmc.com/releases'; content { includeGroup 'com.terraformersmc' } }
+    }
+}
+tasks.register('verifyReleaseNatives') {
+    def manifest = file('native/platforms.properties')
+    inputs.file(manifest)
+    doLast {
+        def platforms = new Properties()
+        manifest.withInputStream { platforms.load(it) }
+        platforms.each { platform, library ->
+            def payload = file("native/dist/${platform}/${library}")
+            if (!payload.isFile() || payload.length() < 4096)
+                throw new GradleException("Missing ${payload}; run the native release workflow first")
+        }
+    }
+}
+tasks.register('assembleRelease') {
+    dependsOn 'verifyReleaseNatives'
+    dependsOn subprojects.findAll { it.name != 'common' }.collect { "${it.path}:assemble" }
+    doFirst { if (!providers.gradleProperty('nativeRelease').isPresent()) throw new GradleException('Use -PnativeRelease assembleRelease') }
+}
+tasks.named('build') { dependsOn subprojects.collect { "${it.path}:build" } }
+tasks.named('check') { dependsOn subprojects.collect { "${it.path}:check" } }

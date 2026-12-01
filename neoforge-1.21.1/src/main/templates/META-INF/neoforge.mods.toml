@@ -1,0 +1,30 @@
+modLoader="javafml"
+loaderVersion="${loader_version_range}"
+license="${mod_license}"
+[[mods]]
+modId="${mod_id}"
+version="${mod_version}"
+displayName="${mod_name}"
+logoFile="assets/sdlbackport/textures/gui/logo.png"
+logoBlur=false
+authors="GlitchSlayed"
+credits="Created by GlitchSlayed"
+description='''An SDL3 window and input backend for Minecraft. Adds Wayland-aware fullscreen selection and low-latency presentation while retaining GLFW compatibility for other mods. Bundled native libraries load automatically. Open Config for live backend status and fullscreen/VSync settings. By GlitchSlayed. Experimental; platform and mod compatibility vary.'''
+[[dependencies.sdlbackport]]
+modId="neoforge"
+type="required"
+versionRange="[21.1.268,)"
+ordering="NONE"
+side="CLIENT"
+[[dependencies.sdlbackport]]
+modId="minecraft"
+type="required"
+versionRange="[1.21.1]"
+ordering="NONE"
+side="CLIENT"
+
+[modproperties.sdlbackport]
+"sodium:config_api_user" = "dev.sdlbackport.EmberSodiumConfig"
+
+[[mixins]]
+config="ember-sdl.mixins.json"
