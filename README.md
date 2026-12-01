@@ -1,4 +1,4 @@
-# Ember SDL — by GlitchSlayed
+# EmberSDL
 
 [![Source checks](https://github.com/GlitchSlayed/EmberSDL/actions/workflows/build.yml/badge.svg)](https://github.com/GlitchSlayed/EmberSDL/actions/workflows/build.yml)
 [![Multiloader release JARs](https://github.com/GlitchSlayed/EmberSDL/actions/workflows/native.yml/badge.svg)](https://github.com/GlitchSlayed/EmberSDL/actions/workflows/native.yml)
