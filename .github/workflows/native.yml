@@ -1,7 +1,7 @@
 name: Multiloader release JARs
 on: [push, pull_request, workflow_dispatch]
 permissions:
-  contents: read
+  contents: write
 jobs:
   native:
     strategy:
@@ -107,3 +107,51 @@ jobs:
             neoforge-1.21.1/build/libs/*.jar
             fabric-1.21.1/build/libs/*.jar
           if-no-files-found: error
+  github_release:
+    needs: [jar]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: EmberSDL-four-variants-unified-OS
+          path: release
+      - uses: softprops/action-gh-release@v3
+        with:
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          generate_release_notes: true
+          files: |
+            release/forge-1.20.1/build/libs/EmberSDL-*.jar
+            release/fabric-1.20.1/build/libs/EmberSDL-*.jar
+            release/neoforge-1.21.1/build/libs/EmberSDL-*.jar
+            release/fabric-1.21.1/build/libs/EmberSDL-*.jar
+            !release/**/EmberSDL-*-sources.jar
+  modrinth:
+    needs: [jar]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {module: forge-1.20.1, loader: forge, mc: '1.20.1', label: 'Forge 1.20.1'}
+          - {module: fabric-1.20.1, loader: fabric, mc: '1.20.1', label: 'Fabric 1.20.1'}
+          - {module: neoforge-1.21.1, loader: neoforge, mc: '1.21.1', label: 'NeoForge 1.21.1'}
+          - {module: fabric-1.21.1, loader: fabric, mc: '1.21.1', label: 'Fabric 1.21.1'}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: EmberSDL-four-variants-unified-OS
+          path: release
+      - uses: Kir-Antipov/mc-publish@v3
+        with:
+          modrinth-id: qJjN89ho
+          modrinth-token: ${{ secrets.MODRINTH_TOKEN }}
+          files: |
+            release/${{ matrix.module }}/build/libs/EmberSDL-*.jar
+            !release/${{ matrix.module }}/build/libs/EmberSDL-*-sources.jar
+          loaders: ${{ matrix.loader }}
+          game-versions: ${{ matrix.mc }}
+          version: ${{ github.ref_name }}-${{ matrix.loader }}-${{ matrix.mc }}
+          name: EmberSDL ${{ github.ref_name }} (${{ matrix.label }})
+          version-type: ${{ contains(github.ref_name, '-alpha') && 'alpha' || (contains(github.ref_name, '-beta') && 'beta' || 'release') }}
