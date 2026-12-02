@@ -24,6 +24,20 @@ int main(void){
  CHECK(fullscreen_display(1,0,3,1,true)==1);
  CHECK(glfwInit());
  glfwDefaultWindowHints();
+
+ char class_name[] = "EmberTest";
+ glfwWindowHintString(GLFW_X11_CLASS_NAME, class_name);
+ class_name[0] = 'X';
+ CHECK(SDL_strcmp(x11_class_hint, "EmberTest") == 0);
+ glfwWindowHintString(GLFW_X11_INSTANCE_NAME, "minecraft");
+ glfwWindowHintString(GLFW_WAYLAND_APP_ID, "dev.ember.test");
+ glfwWindowHintString(GLFW_COCOA_FRAME_NAME, "Minecraft");
+ CHECK(glfwGetError(NULL) == GLFW_NO_ERROR);
+ glfwWindowHintString(GLFW_X11_CLASS_NAME, NULL);
+ CHECK(glfwGetError(NULL) == GLFW_INVALID_VALUE);
+ CHECK(SDL_strcmp(x11_class_hint, "EmberTest") == 0);
+ glfwWindowHintString(0x12345678, "invalid");
+ CHECK(glfwGetError(NULL) == GLFW_INVALID_ENUM);
  glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
  GLFWwindow *policy_window = glfwCreateWindow(64, 64, "attribute regression", NULL, NULL);
  CHECK(policy_window);
@@ -48,6 +62,7 @@ int main(void){
  glfwDestroyWindow(second_policy_window);
  glfwDestroyWindow(policy_window);
  glfwDefaultWindowHints();
+ CHECK(!x11_class_hint && !x11_instance_hint && !wayland_app_id_hint && !cocoa_frame_hint);
 
  adaptive_vsync=0;swap_count=0;glfwSwapInterval(0);CHECK(swap_count==1&&swaps[0]==0);
  adaptive_vsync=1;swap_count=0;glfwSwapInterval(1);CHECK(swap_count==2&&swaps[0]==-1&&swaps[1]==1);

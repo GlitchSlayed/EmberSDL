@@ -39,6 +39,35 @@ static int profile=GLFW_OPENGL_CORE_PROFILE, forward_compat, debug_context;
 static int srgb, samples, decorated=1;
 static int auto_iconify_hint=1, focus_on_show_hint=1;
 static THREAD_LOCAL char attribute_error[128];
+static char *x11_class_hint, *x11_instance_hint, *wayland_app_id_hint, *cocoa_frame_hint;
+
+static void clear_string_hints(void) {
+    SDL_free(x11_class_hint); x11_class_hint = NULL;
+    SDL_free(x11_instance_hint); x11_instance_hint = NULL;
+    SDL_free(wayland_app_id_hint); wayland_app_id_hint = NULL;
+    SDL_free(cocoa_frame_hint); cocoa_frame_hint = NULL;
+}
+
+/* SDL 3.2 copies the app ID during window creation. Apply only the active
+   platform's hint, restoring the process hint immediately afterward. */
+static SDL_Window *create_window_with_identity(const char *title, int width, int height, SDL_WindowFlags flags) {
+    const char *driver = SDL_GetCurrentVideoDriver();
+    const char *identity = NULL;
+    if (driver && SDL_strcmp(driver, "wayland") == 0) identity = wayland_app_id_hint;
+    if (driver && SDL_strcmp(driver, "x11") == 0) identity = x11_class_hint;
+    if (!identity || !*identity) return SDL_CreateWindow(title, width, height, flags);
+
+    const char *previous = SDL_GetHint(SDL_HINT_APP_ID);
+    char *saved = previous ? SDL_strdup(previous) : NULL;
+    if (previous && !saved) { SDL_SetError("Out of memory saving SDL app ID"); return NULL; }
+    /* Explicit SDL environment overrides retain priority. */
+    bool changed = SDL_SetHint(SDL_HINT_APP_ID, identity);
+    SDL_Window *window = SDL_CreateWindow(title, width, height, flags);
+    if (changed) SDL_SetHint(SDL_HINT_APP_ID, saved);
+    SDL_free(saved);
+    return window;
+}
+
 static void platform_error(void) {
     last_error = GLFW_PLATFORM_ERROR;
     last_description = SDL_GetError();
@@ -63,13 +92,13 @@ GLFWAPI int glfwInit(void) {
     platform_error();
     return 0;
 }
-GLFWAPI void glfwTerminate(void){batch_active=false;batch_budget=0;while(windows)glfwDestroyWindow(windows);SDL_Quit();current=NULL;}
+GLFWAPI void glfwTerminate(void){clear_string_hints();batch_active=false;batch_budget=0;while(windows)glfwDestroyWindow(windows);SDL_Quit();current=NULL;}
 GLFWAPI GLFWerrorfun glfwSetErrorCallback(GLFWerrorfun cb){GLFWerrorfun old=errorcb;errorcb=cb;return old;}
 GLFWAPI int glfwGetError(const char**s){if(s)*s=last_description;int e=last_error;last_error=0;last_description=NULL;return e;}
 GLFWAPI void glfwInitHint(int h,int v){}
 GLFWAPI const char*glfwGetVersionString(void){return "3.4 SDL3 backport experimental";}
 GLFWAPI void glfwGetVersion(int*a,int*b,int*c){if(a)*a=3;if(b)*b=4;if(c)*c=0;}
-GLFWAPI void glfwDefaultWindowHints(void){auto_iconify_hint=focus_on_show_hint=1;visible=resizable=decorated=1;major=3;minor=2;profile=GLFW_OPENGL_CORE_PROFILE;forward_compat=debug_context=srgb=samples=0;}
+GLFWAPI void glfwDefaultWindowHints(void){clear_string_hints();auto_iconify_hint=focus_on_show_hint=1;visible=resizable=decorated=1;major=3;minor=2;profile=GLFW_OPENGL_CORE_PROFILE;forward_compat=debug_context=srgb=samples=0;}
 GLFWAPI void glfwWindowHint(int h,int v){switch(h){case GLFW_OPENGL_PROFILE:profile=v;break;
 case GLFW_OPENGL_FORWARD_COMPAT:forward_compat=v;break;
 case GLFW_OPENGL_DEBUG_CONTEXT:debug_context=v;break;
@@ -88,7 +117,7 @@ GLFWAPI GLFWwindow*glfwCreateWindow(int w,int h,const char*t,GLFWmonitor*m,GLFWw
  SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS,samples>0?1:0);
  SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES,samples>0?samples:0);SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER,1);SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE,24);
  if(share){SDL_GL_MakeCurrent(share->s,share->ctx);SDL_GL_SetAttribute(SDL_GL_SHARE_WITH_CURRENT_CONTEXT,1);}else SDL_GL_SetAttribute(SDL_GL_SHARE_WITH_CURRENT_CONTEXT,0);
- GLFWwindow*p=calloc(1,sizeof(*p));if(!p)return NULL;p->auto_iconify=auto_iconify_hint;p->focus_on_show=focus_on_show_hint;p->s=SDL_CreateWindow(t,w,h,SDL_WINDOW_OPENGL|SDL_WINDOW_HIGH_PIXEL_DENSITY|(visible?0:SDL_WINDOW_HIDDEN)|(resizable?SDL_WINDOW_RESIZABLE:0)|(decorated?0:SDL_WINDOW_BORDERLESS)|(m?SDL_WINDOW_FULLSCREEN:0));
+ GLFWwindow*p=calloc(1,sizeof(*p));if(!p)return NULL;p->auto_iconify=auto_iconify_hint;p->focus_on_show=focus_on_show_hint;p->s=create_window_with_identity(t,w,h,SDL_WINDOW_OPENGL|SDL_WINDOW_HIGH_PIXEL_DENSITY|(visible?0:SDL_WINDOW_HIDDEN)|(resizable?SDL_WINDOW_RESIZABLE:0)|(decorated?0:SDL_WINDOW_BORDERLESS)|(m?SDL_WINDOW_FULLSCREEN:0));
  if(p->s)p->ctx=SDL_GL_CreateContext(p->s);if(!p->s||!p->ctx){last_error=GLFW_PLATFORM_ERROR;last_description=SDL_GetError();if(errorcb)errorcb(last_error,last_description);if(p->s)SDL_DestroyWindow(p->s);SDL_GL_MakeCurrent(previous_window,previous_context);free(p);return NULL;}
  SDL_GL_GetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION,&p->context_major);
  SDL_GL_GetAttribute(SDL_GL_CONTEXT_MINOR_VERSION,&p->context_minor);
@@ -398,7 +427,38 @@ GLFWAPI void*glfwGetMonitorUserPointer(GLFWmonitor*m){return SDL_GetPointerPrope
 GLFWAPI void glfwSetGamma(GLFWmonitor*m,float g){unsupported("Gamma ramps unsupported");}
 GLFWAPI const GLFWgammaramp*glfwGetGammaRamp(GLFWmonitor*m){unsupported("Gamma ramps unsupported");return NULL;}
 GLFWAPI void glfwSetGammaRamp(GLFWmonitor*m,const GLFWgammaramp*r){unsupported("Gamma ramps unsupported");}
-GLFWAPI void glfwWindowHintString(int h,const char*v){unsupported("String window hints unsupported");}
+GLFWAPI void glfwWindowHintString(int hint, const char *value) {
+    char **destination;
+    switch (hint) {
+        case GLFW_X11_CLASS_NAME: destination = &x11_class_hint; break;
+        case GLFW_X11_INSTANCE_NAME: destination = &x11_instance_hint; break;
+        case GLFW_WAYLAND_APP_ID: destination = &wayland_app_id_hint; break;
+        case GLFW_COCOA_FRAME_NAME: destination = &cocoa_frame_hint; break;
+        default:
+            last_error = GLFW_INVALID_ENUM;
+            SDL_snprintf(attribute_error, sizeof(attribute_error), "Invalid string window hint 0x%08X", (unsigned int)hint);
+            last_description = attribute_error;
+            if (errorcb) errorcb(last_error, last_description);
+            return;
+    }
+    if (!value) {
+        last_error = GLFW_INVALID_VALUE;
+        last_description = "String window hint value must not be NULL";
+        if (errorcb) errorcb(last_error, last_description);
+        return;
+    }
+    char *copy = SDL_strdup(value);
+    if (!copy) {
+        last_error = GLFW_OUT_OF_MEMORY;
+        last_description = "Cannot copy string window hint";
+        if (errorcb) errorcb(last_error, last_description);
+        return;
+    }
+    SDL_free(*destination);
+    *destination = copy;
+    /* SDL 3.2 has no public override for X11 res_name or Cocoa frame autosave.
+       Retain these advisory hints without rejecting otherwise valid windows. */
+}
 GLFWAPI void glfwSetWindowAspectRatio(GLFWwindow*w,int n,int d){float r=n>0&&d>0?(float)n/d:0;SDL_SetWindowAspectRatio(w->s,r,r);}
 GLFWAPI void glfwGetWindowFrameSize(GLFWwindow*w,int*l,int*t,int*r,int*b){int a=0,c=0,d=0,e=0;SDL_GetWindowBordersSize(w->s,&a,&c,&d,&e);if(l)*l=c;if(t)*t=a;if(r)*r=e;if(b)*b=d;}
 GLFWAPI float glfwGetWindowOpacity(GLFWwindow*w){return SDL_GetWindowOpacity(w->s);}
