@@ -6,6 +6,7 @@
 struct GLFWwindow {
  EmberQueue queue;
  void* batch_expected[4];
+ int auto_iconify, focus_on_show;
  int size_valid,fb_valid,scale_valid,last_w,last_h,last_fw,last_fh;
  float last_scale;
  SDL_Window*s; SDL_GLContext ctx; int close,cursor,context_major,context_minor; void*user;
@@ -36,6 +37,8 @@ static int last_error;static const char*last_description;
 static int visible=1,resizable=1,major=3,minor=2;
 static int profile=GLFW_OPENGL_CORE_PROFILE, forward_compat, debug_context;
 static int srgb, samples, decorated=1;
+static int auto_iconify_hint=1, focus_on_show_hint=1;
+static THREAD_LOCAL char attribute_error[128];
 static void platform_error(void) {
     last_error = GLFW_PLATFORM_ERROR;
     last_description = SDL_GetError();
@@ -46,6 +49,10 @@ GLFWAPI int glfwInit(void) {
        Other desktop drivers ignore this SDL hint. Never force a video driver. */
     SDL_SetHintWithPriority(SDL_HINT_VIDEO_DOUBLE_BUFFER, "1", SDL_HINT_DEFAULT);
     SDL_SetHintWithPriority(SDL_HINT_MOUSE_RELATIVE_WARP_MOTION, "0", SDL_HINT_DEFAULT);
+    /* GLFW exposes these policies per window. Disable SDL's process-wide
+       automatic actions and apply the window's policy below. */
+    SDL_SetHintWithPriority(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, "0", SDL_HINT_OVERRIDE);
+    SDL_SetHintWithPriority(SDL_HINT_WINDOW_ACTIVATE_WHEN_SHOWN, "0", SDL_HINT_OVERRIDE);
     adaptive_vsync = SDL_GetHintBoolean("SDL_BACKPORT_ADAPTIVE_VSYNC", false);
     for (int k = 0; k <= GLFW_KEY_LAST; ++k) reverse_keys[k] = -1;
     for (int sc = 0; sc < SDL_SCANCODE_COUNT; ++sc) {
@@ -62,12 +69,14 @@ GLFWAPI int glfwGetError(const char**s){if(s)*s=last_description;int e=last_erro
 GLFWAPI void glfwInitHint(int h,int v){}
 GLFWAPI const char*glfwGetVersionString(void){return "3.4 SDL3 backport experimental";}
 GLFWAPI void glfwGetVersion(int*a,int*b,int*c){if(a)*a=3;if(b)*b=4;if(c)*c=0;}
-GLFWAPI void glfwDefaultWindowHints(void){visible=resizable=decorated=1;major=3;minor=2;profile=GLFW_OPENGL_CORE_PROFILE;forward_compat=debug_context=srgb=samples=0;}
+GLFWAPI void glfwDefaultWindowHints(void){auto_iconify_hint=focus_on_show_hint=1;visible=resizable=decorated=1;major=3;minor=2;profile=GLFW_OPENGL_CORE_PROFILE;forward_compat=debug_context=srgb=samples=0;}
 GLFWAPI void glfwWindowHint(int h,int v){switch(h){case GLFW_OPENGL_PROFILE:profile=v;break;
 case GLFW_OPENGL_FORWARD_COMPAT:forward_compat=v;break;
 case GLFW_OPENGL_DEBUG_CONTEXT:debug_context=v;break;
 case GLFW_SRGB_CAPABLE:srgb=v;break;
 case GLFW_SAMPLES:samples=v;break;
+case GLFW_AUTO_ICONIFY:auto_iconify_hint=!!v;break;
+case GLFW_FOCUS_ON_SHOW:focus_on_show_hint=!!v;break;
 case GLFW_DECORATED:decorated=v;break;
 case GLFW_VISIBLE:visible=v;break;case GLFW_RESIZABLE:resizable=v;break;case GLFW_CONTEXT_VERSION_MAJOR:major=v;break;case GLFW_CONTEXT_VERSION_MINOR:minor=v;break;}}
 GLFWAPI GLFWwindow*glfwCreateWindow(int w,int h,const char*t,GLFWmonitor*m,GLFWwindow*share){
@@ -79,13 +88,13 @@ GLFWAPI GLFWwindow*glfwCreateWindow(int w,int h,const char*t,GLFWmonitor*m,GLFWw
  SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS,samples>0?1:0);
  SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES,samples>0?samples:0);SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER,1);SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE,24);
  if(share){SDL_GL_MakeCurrent(share->s,share->ctx);SDL_GL_SetAttribute(SDL_GL_SHARE_WITH_CURRENT_CONTEXT,1);}else SDL_GL_SetAttribute(SDL_GL_SHARE_WITH_CURRENT_CONTEXT,0);
- GLFWwindow*p=calloc(1,sizeof(*p));if(!p)return NULL;p->s=SDL_CreateWindow(t,w,h,SDL_WINDOW_OPENGL|SDL_WINDOW_HIGH_PIXEL_DENSITY|(visible?0:SDL_WINDOW_HIDDEN)|(resizable?SDL_WINDOW_RESIZABLE:0)|(decorated?0:SDL_WINDOW_BORDERLESS)|(m?SDL_WINDOW_FULLSCREEN:0));
+ GLFWwindow*p=calloc(1,sizeof(*p));if(!p)return NULL;p->auto_iconify=auto_iconify_hint;p->focus_on_show=focus_on_show_hint;p->s=SDL_CreateWindow(t,w,h,SDL_WINDOW_OPENGL|SDL_WINDOW_HIGH_PIXEL_DENSITY|(visible?0:SDL_WINDOW_HIDDEN)|(resizable?SDL_WINDOW_RESIZABLE:0)|(decorated?0:SDL_WINDOW_BORDERLESS)|(m?SDL_WINDOW_FULLSCREEN:0));
  if(p->s)p->ctx=SDL_GL_CreateContext(p->s);if(!p->s||!p->ctx){last_error=GLFW_PLATFORM_ERROR;last_description=SDL_GetError();if(errorcb)errorcb(last_error,last_description);if(p->s)SDL_DestroyWindow(p->s);SDL_GL_MakeCurrent(previous_window,previous_context);free(p);return NULL;}
  SDL_GL_GetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION,&p->context_major);
  SDL_GL_GetAttribute(SDL_GL_CONTEXT_MINOR_VERSION,&p->context_minor);
  SDL_GL_MakeCurrent(previous_window,previous_context);
  SDL_SetPointerProperty(SDL_GetWindowProperties(p->s),"sdlbackport.window",p);
- SDL_StartTextInput(p->s);p->cursor=GLFW_CURSOR_NORMAL;p->next=windows;windows=p;return p;
+ SDL_StartTextInput(p->s);p->cursor=GLFW_CURSOR_NORMAL;p->next=windows;windows=p;if(visible&&p->focus_on_show)SDL_RaiseWindow(p->s);return p;
 }
 GLFWAPI void glfwDestroyWindow(GLFWwindow*p){GLFWwindow**q=&windows;while(*q&&*q!=p)q=&(*q)->next;if(*q)*q=p->next;if(current==p)current=NULL;SDL_GL_DestroyContext(p->ctx);SDL_DestroyWindow(p->s);free(p);}
 GLFWAPI void glfwMakeContextCurrent(GLFWwindow*p){if(SDL_GL_MakeCurrent(p?p->s:NULL,p?p->ctx:NULL))current=p;else platform_error();}
@@ -136,12 +145,16 @@ GLFWAPI void glfwGetWindowPos(GLFWwindow*p,int*x,int*y){SDL_GetWindowPosition(p-
 GLFWAPI void glfwSetWindowPos(GLFWwindow*p,int x,int y){SDL_SetWindowPosition(p->s,x,y);}
 GLFWAPI void glfwSetWindowSize(GLFWwindow*p,int w,int h){SDL_SetWindowSize(p->s,w,h);}
 GLFWAPI void glfwSetWindowTitle(GLFWwindow*p,const char*t){SDL_SetWindowTitle(p->s,t);}
-GLFWAPI void glfwShowWindow(GLFWwindow*p){SDL_ShowWindow(p->s);}
+GLFWAPI void glfwShowWindow(GLFWwindow *window) {
+    if (!(SDL_GetWindowFlags(window->s) & SDL_WINDOW_HIDDEN)) return;
+    if (!SDL_ShowWindow(window->s)) { platform_error(); return; }
+    if (window->focus_on_show) SDL_RaiseWindow(window->s);
+}
 GLFWAPI void glfwHideWindow(GLFWwindow*p){SDL_HideWindow(p->s);}
 GLFWAPI void glfwSetWindowUserPointer(GLFWwindow*p,void*u){p->user=u;}
 GLFWAPI void*glfwGetWindowUserPointer(GLFWwindow*p){return p->user;}
 GLFWAPI void glfwGetWindowContentScale(GLFWwindow*p,float*x,float*y){float s=SDL_GetWindowDisplayScale(p->s);if(x)*x=s;if(y)*y=s;}
-GLFWAPI int glfwGetWindowAttrib(GLFWwindow*p,int a){SDL_WindowFlags f=SDL_GetWindowFlags(p->s);switch(a){case GLFW_CONTEXT_VERSION_MAJOR:return p->context_major;case GLFW_CONTEXT_VERSION_MINOR:return p->context_minor;case GLFW_CLIENT_API:return GLFW_OPENGL_API;case GLFW_FOCUSED:return !!(f&SDL_WINDOW_INPUT_FOCUS);case GLFW_ICONIFIED:return !!(f&SDL_WINDOW_MINIMIZED);case GLFW_VISIBLE:return !(f&SDL_WINDOW_HIDDEN);case GLFW_RESIZABLE:return !!(f&SDL_WINDOW_RESIZABLE);case GLFW_DECORATED:return !(f&SDL_WINDOW_BORDERLESS);case GLFW_MAXIMIZED:return !!(f&SDL_WINDOW_MAXIMIZED);case GLFW_FLOATING:return !!(f&SDL_WINDOW_ALWAYS_ON_TOP);case GLFW_HOVERED:return !!(f&SDL_WINDOW_MOUSE_FOCUS);default:return 0;}}
+GLFWAPI int glfwGetWindowAttrib(GLFWwindow*p,int a){SDL_WindowFlags f=SDL_GetWindowFlags(p->s);switch(a){case GLFW_AUTO_ICONIFY:return p->auto_iconify;case GLFW_FOCUS_ON_SHOW:return p->focus_on_show;case GLFW_CONTEXT_VERSION_MAJOR:return p->context_major;case GLFW_CONTEXT_VERSION_MINOR:return p->context_minor;case GLFW_CLIENT_API:return GLFW_OPENGL_API;case GLFW_FOCUSED:return !!(f&SDL_WINDOW_INPUT_FOCUS);case GLFW_ICONIFIED:return !!(f&SDL_WINDOW_MINIMIZED);case GLFW_VISIBLE:return !(f&SDL_WINDOW_HIDDEN);case GLFW_RESIZABLE:return !!(f&SDL_WINDOW_RESIZABLE);case GLFW_DECORATED:return !(f&SDL_WINDOW_BORDERLESS);case GLFW_MAXIMIZED:return !!(f&SDL_WINDOW_MAXIMIZED);case GLFW_FLOATING:return !!(f&SDL_WINDOW_ALWAYS_ON_TOP);case GLFW_HOVERED:return !!(f&SDL_WINDOW_MOUSE_FOCUS);default:return 0;}}
 #define CB(N,F,T) GLFWAPI T glfwSet##N##Callback(GLFWwindow*p,T cb){T old=p->F;p->F=cb;return old;}
 GLFWAPI GLFWwindowsizefun glfwSetWindowSizeCallback(GLFWwindow*p,GLFWwindowsizefun cb){GLFWwindowsizefun old=p->size;p->size=cb;p->size_valid=0;return old;}
 GLFWAPI GLFWframebuffersizefun glfwSetFramebufferSizeCallback(GLFWwindow*p,GLFWframebuffersizefun cb){GLFWframebuffersizefun old=p->fb;p->fb=cb;p->fb_valid=0;return old;} CB(WindowPos,pos,GLFWwindowposfun)
@@ -222,7 +235,12 @@ static void dispatch(SDL_Event*e){if(e->type==SDL_EVENT_QUIT){for(GLFWwindow*p=w
  case SDL_EVENT_WINDOW_RESIZED:notify_size(p,e->window.data1,e->window.data2,false);break;
  case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:notify_size(p,e->window.data1,e->window.data2,true);break;
  case SDL_EVENT_WINDOW_MOVED:if(p->pos)p->pos(p,e->window.data1,e->window.data2);break;
- case SDL_EVENT_WINDOW_FOCUS_GAINED:case SDL_EVENT_WINDOW_FOCUS_LOST:if(p->focus)p->focus(p,e->type==SDL_EVENT_WINDOW_FOCUS_GAINED);break;
+ case SDL_EVENT_WINDOW_FOCUS_GAINED:
+ case SDL_EVENT_WINDOW_FOCUS_LOST:
+    if (e->type == SDL_EVENT_WINDOW_FOCUS_LOST && p->auto_iconify &&
+        (SDL_GetWindowFlags(p->s) & SDL_WINDOW_FULLSCREEN)) SDL_MinimizeWindow(p->s);
+    if (p->focus) p->focus(p, e->type == SDL_EVENT_WINDOW_FOCUS_GAINED);
+    break;
  case SDL_EVENT_WINDOW_MOUSE_ENTER:case SDL_EVENT_WINDOW_MOUSE_LEAVE:if(p->enter)p->enter(p,e->type==SDL_EVENT_WINDOW_MOUSE_ENTER);break;
  case SDL_EVENT_KEY_DOWN:case SDL_EVENT_KEY_UP:if(p->key)p->key(p,keymap(e->key.scancode),e->key.scancode,e->type==SDL_EVENT_KEY_UP?0:e->key.repeat?2:1,mods(e->key.mod));break;
  case SDL_EVENT_TEXT_INPUT:{const unsigned char*t=(const unsigned char*)e->text.text;while(*t){unsigned cp=*t++;int n=0;if(cp>=240){cp&=7;n=3;}else if(cp>=224){cp&=15;n=2;}else if(cp>=192){cp&=31;n=1;}while(n--&&*t)cp=(cp<<6)|(*t++&63);if(p->character)p->character(p,cp);if(p->charmods)p->charmods(p,cp,mods(SDL_GetModState()));}break;}
@@ -386,7 +404,30 @@ GLFWAPI void glfwGetWindowFrameSize(GLFWwindow*w,int*l,int*t,int*r,int*b){int a=
 GLFWAPI float glfwGetWindowOpacity(GLFWwindow*w){return SDL_GetWindowOpacity(w->s);}
 GLFWAPI void glfwSetWindowOpacity(GLFWwindow*w,float f){SDL_SetWindowOpacity(w->s,f);}
 GLFWAPI void glfwRequestWindowAttention(GLFWwindow*w){SDL_FlashWindow(w->s,SDL_FLASH_UNTIL_FOCUSED);}
-GLFWAPI void glfwSetWindowAttrib(GLFWwindow*w,int a,int v){switch(a){case GLFW_RESIZABLE:SDL_SetWindowResizable(w->s,v);break;case GLFW_DECORATED:SDL_SetWindowBordered(w->s,v);break;case GLFW_FLOATING:SDL_SetWindowAlwaysOnTop(w->s,v);break;default:unsupported("Window attribute unsupported");}}
+GLFWAPI void glfwSetWindowAttrib(GLFWwindow *window, int attribute, int value) {
+    bool enabled = value != GLFW_FALSE;
+    switch (attribute) {
+        case GLFW_AUTO_ICONIFY:
+            window->auto_iconify = enabled;
+            return;
+        case GLFW_FOCUS_ON_SHOW:
+            window->focus_on_show = enabled;
+            return;
+        case GLFW_RESIZABLE:
+            if (!SDL_SetWindowResizable(window->s, enabled)) platform_error();
+            return;
+        case GLFW_DECORATED:
+            if (!SDL_SetWindowBordered(window->s, enabled)) platform_error();
+            return;
+        case GLFW_FLOATING:
+            if (!SDL_SetWindowAlwaysOnTop(window->s, enabled)) platform_error();
+            return;
+        default:
+            SDL_snprintf(attribute_error, sizeof(attribute_error),
+                "Window attribute 0x%08X unsupported (value %d)", (unsigned int)attribute, value);
+            unsupported(attribute_error);
+    }
+}
 GLFWAPI GLFWcursor*glfwCreateCursor(const GLFWimage*i,int x,int y){SDL_Surface*s=SDL_CreateSurfaceFrom(i->width,i->height,SDL_PIXELFORMAT_RGBA32,i->pixels,i->width*4);if(!s)return NULL;SDL_Cursor*c=SDL_CreateColorCursor(s,x,y);SDL_DestroySurface(s);if(!c)return NULL;GLFWcursor*p=malloc(sizeof(*p));if(!p){SDL_DestroyCursor(c);return NULL;}p->s=c;return p;}
 /* No joystick devices are exposed by this video-only backend. */
 GLFWAPI int glfwJoystickPresent(int j){return 0;}
