@@ -1,9 +1,10 @@
 package dev.sdlbackport;
 
-import java.nio.file.*;
-import java.util.Properties;
 import java.io.IOException;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.function.BooleanSupplier;
+import java.util.logging.Logger;
 
 import org.lwjgl.glfw.GLFW;
 import org.lwjgl.system.JNI;
@@ -13,59 +14,148 @@ public final class EmberSettings {
     public static boolean batchedInput;
     public static boolean queueLimit;
     public static int monitor;
-    public static String error="";
-    public static final String[] MONITORS={"Auto (Wayland: current)","Current display","Primary display","Minecraft choice"};
-    private static Path configDirectory = Path.of("config");
+    public static int swapMode;
+    public static int queueWaitMs = 50;
+    public static boolean presentationStats;
+    public static boolean waylandDoubleBuffer = true, x11BypassCompositor = true;
+    public static final String[] MODES = {"Follow game", "Force sync", "Immediate (may tear)"};
+    public static String error = "";
+    public static final String[] MONITORS = {
+        "Auto (Wayland: current)", "Current display", "Primary display", "Minecraft choice"
+    };
+    private static Path configDirectory = Paths.get("config");
     private static BooleanSupplier vsync = () -> true;
+
+    private EmberSettings() {}
+
     public static void initialize(Path directory, BooleanSupplier gameVsync) {
         configDirectory = directory;
         vsync = gameVsync;
         load();
     }
-    private static Path file(){return configDirectory.resolve("ember-sdl.properties");}
-    public static void load(){
-        Properties p=new Properties();
-        if(Files.exists(file()))try(var in=Files.newInputStream(file())){p.load(in);}
-        catch(IOException|IllegalArgumentException e){error="Could not read settings; using defaults.";}
-        batchedInput=Boolean.parseBoolean(p.getProperty("batchedInput","false"));
-        queueLimit=Boolean.parseBoolean(p.getProperty("gpuQueueLimit","false"));
-        adaptive=Boolean.parseBoolean(p.getProperty("adaptiveVsync","false"));
-        try{monitor=Math.max(0,Math.min(3,Integer.parseInt(p.getProperty("fullscreenDisplay","0"))));}
-        catch(NumberFormatException e){monitor=0;}
+
+    /** File-only adapters never force the game's current swap interval. */
+    public static void initializeFileOnly(Path directory) {
+        initialize(directory, null);
+        Logger logger = Logger.getLogger("Ember SDL");
+        if (!error.isEmpty()) logger.warning(error);
+        if (active()) {
+            try { EmberConfig.createDefaults(directory); }
+            catch (IOException e) { logger.warning("Cannot create default config: " + e.getMessage()); }
+            logger.info("SDL backend active; settings: " + directory.resolve(EmberConfig.FILE));
+        }
+        else logger.warning("SDL inactive. Check launcher overrides or -Dsdlbackport.disabled.");
+    }
+
+    public static void load() {
+        EmberConfig config;
+        error = "";
+        try {
+            config = EmberConfig.read(configDirectory);
+        } catch (IOException e) {
+            error = "Could not read settings; using defaults.";
+            config = new EmberConfig();
+        }
+        batchedInput = config.flag("batchedInput");
+        queueLimit = config.flag("gpuQueueLimit");
+        adaptive = config.flag("adaptiveVsync");
+        monitor = config.display();
+        swapMode = config.swapMode();
+        queueWaitMs = config.waitMs();
+        presentationStats = config.flag("presentationStats");
+        waylandDoubleBuffer = config.defaultOn("waylandDoubleBuffer");
+        x11BypassCompositor = config.defaultOn("x11BypassCompositor");
         apply(false);
     }
-    public static boolean active(){String v=GLFW.glfwGetVersionString();return v!=null&&v.contains("SDL3 backport");}
-    public static boolean configurable(){return active()&&GLFW.getLibrary().getFunctionAddress("glfwSDLConfigure")!=0;}
-    public static boolean queueConfigurable(){return active()&&GLFW.getLibrary().getFunctionAddress("glfwSDLSetQueueLimit")!=0;}
-    public static int queueStatus(){
-        long address=active()?GLFW.getLibrary().getFunctionAddress("glfwSDLGetQueueLimitStatus"):0;
-        return address==0?-1:JNI.invokeI(address);
+
+    public static boolean active() {
+        String version = GLFW.glfwGetVersionString();
+        return version != null && version.contains("SDL3 backport");
     }
-    public static void apply(boolean refreshVsync){
-        if(!configurable())return;
-        JNI.invokeV(adaptive?1:0,monitor,GLFW.getLibrary().getFunctionAddress("glfwSDLConfigure"));
-        if(queueConfigurable())JNI.invokeV(queueLimit?1:0,GLFW.getLibrary().getFunctionAddress("glfwSDLSetQueueLimit"));
-        if(refreshVsync)GLFW.glfwSwapInterval(vsync.getAsBoolean()?1:0);
+
+    private static long extension(String name) {
+        return active() ? GLFW.getLibrary().getFunctionAddress(name) : 0;
     }
-    public static boolean save(){
-        Properties p=new Properties();p.setProperty("batchedInput",Boolean.toString(batchedInput));p.setProperty("gpuQueueLimit",Boolean.toString(queueLimit));p.setProperty("adaptiveVsync",Boolean.toString(adaptive));p.setProperty("fullscreenDisplay",Integer.toString(monitor));
-        Path tmp=null;
-        try{
-            Files.createDirectories(file().getParent());tmp=Files.createTempFile(file().getParent(),"ember-sdl-",".tmp");
-            try(var out=Files.newOutputStream(tmp)){p.store(out,"Ember SDL — GlitchSlayed");}
-            try{Files.move(tmp,file(),StandardCopyOption.REPLACE_EXISTING,StandardCopyOption.ATOMIC_MOVE);}
-            catch(AtomicMoveNotSupportedException e){Files.move(tmp,file(),StandardCopyOption.REPLACE_EXISTING);}
-            error="";apply(true);return true;
-        }catch(IOException e){error="Could not save settings. Check config folder permissions.";return false;}
-        finally{if(tmp!=null)try{Files.deleteIfExists(tmp);}catch(IOException ignored){}}
+
+    public static boolean configurable() { return extension("glfwSDLConfigure") != 0; }
+    public static boolean queueConfigurable() { return extension("glfwSDLSetQueueLimit") != 0; }
+
+    public static boolean presentationConfigurable() { return extension("glfwSDLSetPresentation") != 0; }
+
+    public static int presentationValue(int field) {
+        long fn = extension("glfwSDLGetPresentation");
+        return fn == 0 ? Integer.MIN_VALUE : JNI.invokeI(field, fn);
     }
-    public static String driver(){
-        // Minecraft 1.20.1 ships LWJGL 3.3.1, before GLFW 3.4 platform bindings.
-        long address=GLFW.getLibrary().getFunctionAddress("glfwGetPlatform");
-        if(address==0)return "Unknown";
-        return switch(JNI.invokeI(address)){
-            case 0x00060003 -> "Wayland"; case 0x00060004 -> "X11";
-            case 0x00060001 -> "Windows"; case 0x00060002 -> "macOS"; default -> "Other";
-        };
+
+    private static String intervalName(int value) {
+        switch (value) {
+            case Integer.MIN_VALUE: return "?";
+            case -1: return "adaptive";
+            case 0: return "off";
+            case 1: return "sync";
+            default: return Integer.toString(value);
+        }
+    }
+
+    public static String presentationStatus() {
+        int reason = presentationValue(3);
+        if (reason == Integer.MIN_VALUE) return "Swap interval not reported";
+        String detail;
+        switch (reason) {
+            case 1: case 2: detail = " (fallback)"; break;
+            case 3: detail = " (rejected)"; break;
+            case 4: detail = " (driver override)"; break;
+            default: detail = "";
+        }
+        return "Requested " + intervalName(presentationValue(1)) + " / SDL "
+                + intervalName(presentationValue(2)) + detail;
+    }
+
+    public static int queueStatus() {
+        long address = extension("glfwSDLGetQueueLimitStatus");
+        return address == 0 ? -1 : JNI.invokeI(address);
+    }
+
+    public static void apply(boolean refreshVsync) {
+        long configure = extension("glfwSDLConfigure");
+        if (configure == 0) return;
+        JNI.invokeV(adaptive ? 1 : 0, monitor, configure);
+        long present = GLFW.getLibrary().getFunctionAddress("glfwSDLSetPresentation");
+        if (present != 0) {
+            JNI.invokeV(0, swapMode, present);
+            JNI.invokeV(1, queueWaitMs, present);
+            JNI.invokeV(2, presentationStats ? 1 : 0, present);
+        }
+        long queue = GLFW.getLibrary().getFunctionAddress("glfwSDLSetQueueLimit");
+        if (queue != 0) JNI.invokeV(queueLimit ? 1 : 0, queue);
+        if (refreshVsync && vsync != null) GLFW.glfwSwapInterval(vsync.getAsBoolean() ? 1 : 0);
+    }
+
+    public static boolean save() {
+        try {
+            // Keep keys from newer ports. Never truncate a malformed or unreadable user file.
+            EmberConfig config = EmberConfig.read(configDirectory);
+            config.set(batchedInput, queueLimit, adaptive, monitor);
+            config.setPresentation(swapMode, queueWaitMs, presentationStats, waylandDoubleBuffer, x11BypassCompositor);
+            config.write(configDirectory);
+        } catch (IOException e) {
+            error = "Could not save. Check config format and permissions.";
+            return false;
+        }
+        error = "";
+        apply(true);
+        return true;
+    }
+
+    public static String driver() {
+        long address = GLFW.getLibrary().getFunctionAddress("glfwGetPlatform");
+        if (address == 0) return "Unknown";
+        switch (JNI.invokeI(address)) {
+            case 0x00060003: return "Wayland";
+            case 0x00060004: return "X11";
+            case 0x00060001: return "Windows";
+            case 0x00060002: return "macOS";
+            default: return "Other";
+        }
     }
 }

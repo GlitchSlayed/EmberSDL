@@ -1,0 +1,24 @@
+modLoader="javafml"
+loaderVersion="[40,41)"
+license="MIT"
+clientSideOnly=true
+[[mods]]
+modId="sdlbackport"
+version="${mod_version}"
+displayName="Ember SDL"
+authors="GlitchSlayed"
+logoFile="assets/sdlbackport/textures/gui/logo.png"
+displayTest="IGNORE_ALL_VERSION"
+description="SDL3 window, input and presentation backend. Configure in config/ember-sdl.properties."
+[[dependencies.sdlbackport]]
+modId="forge"
+mandatory=true
+versionRange="[${loader_version},41)"
+ordering="NONE"
+side="CLIENT"
+[[dependencies.sdlbackport]]
+modId="minecraft"
+mandatory=true
+versionRange="[${minecraft}]"
+ordering="NONE"
+side="CLIENT"

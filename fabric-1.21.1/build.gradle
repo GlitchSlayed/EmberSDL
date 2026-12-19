@@ -1,4 +1,3 @@
-plugins { id 'fabric-loom' }
 ext.minecraftVersion = '1.21.1'
 ext.loaderName = 'fabric'
 apply from: rootProject.file('gradle/platform.gradle')

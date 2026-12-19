@@ -1,10 +1,18 @@
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE
+#endif
 #define GLFW_INCLUDE_NONE
 #include "glfw3.h"
 #include <SDL3/SDL.h>
 #include <stdlib.h>
 #include "queue_limiter.h"
+#include "linux_hints.h"
 struct GLFWwindow {
  EmberQueue queue;
+ EmberInterval interval;
+ EmberTimings timings;
+ int settings_generation, queue_generation;
+ bool stats_announced;
  void* batch_expected[4];
  int auto_iconify, focus_on_show;
  int size_valid,fb_valid,scale_valid,last_w,last_h,last_fw,last_fh;
@@ -26,16 +34,23 @@ static int batch_budget;
 #endif
 static THREAD_LOCAL GLFWwindow*current;
 static int reverse_keys[GLFW_KEY_LAST + 1];
-static int keymap(SDL_Scancode s);
-static int adaptive_vsync;
+#include "keymap.h"
+static SDL_AtomicInt adaptive_vsync;
+static bool configured;
+static SDL_AtomicInt swap_mode, settings_generation, queue_generation, measure;
+static SDL_AtomicInt wait_budget_ms = {50};
 static SDL_AtomicInt queue_enabled;
 static int fullscreen_policy; /* 0 auto, 1 current, 2 primary, 3 application */
 
 static GLFWerrorfun errorcb;
 static double time_offset;
-static int last_error;static const char*last_description;
-static int visible=1,resizable=1,major=3,minor=2;
-static int profile=GLFW_OPENGL_CORE_PROFILE, forward_compat, debug_context;
+/* GLFW owns one SDL video reference. Init/terminate are main-thread operations. */
+static bool video_acquired;
+static THREAD_LOCAL int last_error;
+static THREAD_LOCAL const char *last_description;
+static THREAD_LOCAL char platform_description[1024];
+static int visible=1,resizable=1,major=1,minor=0;
+static int profile=GLFW_OPENGL_ANY_PROFILE, forward_compat, debug_context;
 static int srgb, samples, decorated=1;
 static int auto_iconify_hint=1, focus_on_show_hint=1;
 static THREAD_LOCAL char attribute_error[128];
@@ -68,37 +83,64 @@ static SDL_Window *create_window_with_identity(const char *title, int width, int
     return window;
 }
 
-static void platform_error(void) {
+static void platform_error_at(const char *operation) {
+    /* SDL may overwrite its thread's error on the next call. Snapshot it first. */
+    char detail[768];
+    SDL_strlcpy(detail, SDL_GetError(), sizeof(detail));
+    SDL_snprintf(platform_description, sizeof(platform_description), "%s: %s (SDL video %s)",
+                 operation, detail, SDL_WasInit(SDL_INIT_VIDEO) ? "active" : "inactive");
     last_error = GLFW_PLATFORM_ERROR;
-    last_description = SDL_GetError();
+    last_description = platform_description;
     if (errorcb) errorcb(last_error, last_description);
 }
+#define platform_error() platform_error_at(__func__)
+
 GLFWAPI int glfwInit(void) {
+    if (video_acquired) return GLFW_TRUE;
     /* Submit before waiting on Wayland. DEFAULT priority preserves env overrides.
        Other desktop drivers ignore this SDL hint. Never force a video driver. */
-    SDL_SetHintWithPriority(SDL_HINT_VIDEO_DOUBLE_BUFFER, "1", SDL_HINT_DEFAULT);
+    bool wayland = true, x11 = true;
+#if defined(__linux__)
+    ember_linux_hints(&wayland, &x11);
+    SDL_SetHintWithPriority(SDL_HINT_VIDEO_X11_NET_WM_BYPASS_COMPOSITOR, x11 ? "1" : "0", SDL_HINT_DEFAULT);
+#endif
+    SDL_SetHintWithPriority(SDL_HINT_VIDEO_DOUBLE_BUFFER, wayland ? "1" : "0", SDL_HINT_DEFAULT);
     SDL_SetHintWithPriority(SDL_HINT_MOUSE_RELATIVE_WARP_MOTION, "0", SDL_HINT_DEFAULT);
     /* GLFW exposes these policies per window. Disable SDL's process-wide
        automatic actions and apply the window's policy below. */
     SDL_SetHintWithPriority(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, "0", SDL_HINT_OVERRIDE);
     SDL_SetHintWithPriority(SDL_HINT_WINDOW_ACTIVATE_WHEN_SHOWN, "0", SDL_HINT_OVERRIDE);
-    adaptive_vsync = SDL_GetHintBoolean("SDL_BACKPORT_ADAPTIVE_VSYNC", false);
+    if (!configured) SDL_SetAtomicInt(&adaptive_vsync, SDL_GetHintBoolean("SDL_BACKPORT_ADAPTIVE_VSYNC", false));
     for (int k = 0; k <= GLFW_KEY_LAST; ++k) reverse_keys[k] = -1;
     for (int sc = 0; sc < SDL_SCANCODE_COUNT; ++sc) {
         int k = keymap((SDL_Scancode)sc);
         if (k >= 0 && k <= GLFW_KEY_LAST) reverse_keys[k] = sc;
     }
-    if (SDL_Init(SDL_INIT_VIDEO)) return 1;
+    if (SDL_InitSubSystem(SDL_INIT_VIDEO)) {
+        video_acquired = true;
+        return GLFW_TRUE;
+    }
     platform_error();
     return 0;
 }
-GLFWAPI void glfwTerminate(void){clear_string_hints();batch_active=false;batch_budget=0;while(windows)glfwDestroyWindow(windows);SDL_Quit();current=NULL;}
+GLFWAPI void glfwTerminate(void) {
+    if (!video_acquired) return;
+    clear_string_hints();
+    batch_active = false;
+    batch_budget = 0;
+    while (windows) glfwDestroyWindow(windows);
+    current = NULL;
+    video_acquired = false;
+    configured = false;
+    glfwDefaultWindowHints();
+    SDL_QuitSubSystem(SDL_INIT_VIDEO);
+}
 GLFWAPI GLFWerrorfun glfwSetErrorCallback(GLFWerrorfun cb){GLFWerrorfun old=errorcb;errorcb=cb;return old;}
 GLFWAPI int glfwGetError(const char**s){if(s)*s=last_description;int e=last_error;last_error=0;last_description=NULL;return e;}
 GLFWAPI void glfwInitHint(int h,int v){}
 GLFWAPI const char*glfwGetVersionString(void){return "3.4 SDL3 backport experimental";}
 GLFWAPI void glfwGetVersion(int*a,int*b,int*c){if(a)*a=3;if(b)*b=4;if(c)*c=0;}
-GLFWAPI void glfwDefaultWindowHints(void){clear_string_hints();auto_iconify_hint=focus_on_show_hint=1;visible=resizable=decorated=1;major=3;minor=2;profile=GLFW_OPENGL_CORE_PROFILE;forward_compat=debug_context=srgb=samples=0;}
+GLFWAPI void glfwDefaultWindowHints(void){clear_string_hints();auto_iconify_hint=focus_on_show_hint=1;visible=resizable=decorated=1;major=1;minor=0;profile=GLFW_OPENGL_ANY_PROFILE;forward_compat=debug_context=srgb=samples=0;}
 GLFWAPI void glfwWindowHint(int h,int v){switch(h){case GLFW_OPENGL_PROFILE:profile=v;break;
 case GLFW_OPENGL_FORWARD_COMPAT:forward_compat=v;break;
 case GLFW_OPENGL_DEBUG_CONTEXT:debug_context=v;break;
@@ -118,19 +160,85 @@ GLFWAPI GLFWwindow*glfwCreateWindow(int w,int h,const char*t,GLFWmonitor*m,GLFWw
  SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES,samples>0?samples:0);SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER,1);SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE,24);
  if(share){SDL_GL_MakeCurrent(share->s,share->ctx);SDL_GL_SetAttribute(SDL_GL_SHARE_WITH_CURRENT_CONTEXT,1);}else SDL_GL_SetAttribute(SDL_GL_SHARE_WITH_CURRENT_CONTEXT,0);
  GLFWwindow*p=calloc(1,sizeof(*p));if(!p)return NULL;p->auto_iconify=auto_iconify_hint;p->focus_on_show=focus_on_show_hint;p->s=create_window_with_identity(t,w,h,SDL_WINDOW_OPENGL|SDL_WINDOW_HIGH_PIXEL_DENSITY|(visible?0:SDL_WINDOW_HIDDEN)|(resizable?SDL_WINDOW_RESIZABLE:0)|(decorated?0:SDL_WINDOW_BORDERLESS)|(m?SDL_WINDOW_FULLSCREEN:0));
- if(p->s)p->ctx=SDL_GL_CreateContext(p->s);if(!p->s||!p->ctx){last_error=GLFW_PLATFORM_ERROR;last_description=SDL_GetError();if(errorcb)errorcb(last_error,last_description);if(p->s)SDL_DestroyWindow(p->s);SDL_GL_MakeCurrent(previous_window,previous_context);free(p);return NULL;}
+ if(p->s)p->ctx=SDL_GL_CreateContext(p->s);if(!p->s||!p->ctx){platform_error();if(p->s)SDL_DestroyWindow(p->s);SDL_GL_MakeCurrent(previous_window,previous_context);free(p);return NULL;}
  SDL_GL_GetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION,&p->context_major);
  SDL_GL_GetAttribute(SDL_GL_CONTEXT_MINOR_VERSION,&p->context_minor);
  SDL_GL_MakeCurrent(previous_window,previous_context);
  SDL_SetPointerProperty(SDL_GetWindowProperties(p->s),"sdlbackport.window",p);
  SDL_StartTextInput(p->s);p->cursor=GLFW_CURSOR_NORMAL;p->next=windows;windows=p;if(visible&&p->focus_on_show)SDL_RaiseWindow(p->s);return p;
 }
-GLFWAPI void glfwDestroyWindow(GLFWwindow*p){GLFWwindow**q=&windows;while(*q&&*q!=p)q=&(*q)->next;if(*q)*q=p->next;if(current==p)current=NULL;SDL_GL_DestroyContext(p->ctx);SDL_DestroyWindow(p->s);free(p);}
+GLFWAPI void glfwDestroyWindow(GLFWwindow *window) {
+    if (!window) return;
+    GLFWwindow **link = &windows;
+    while (*link && *link != window) link = &(*link)->next;
+    if (!*link) return;
+    *link = window->next;
+    if (current == window) current = NULL;
+    SDL_GL_DestroyContext(window->ctx);
+    SDL_DestroyWindow(window->s);
+    free(window);
+}
 GLFWAPI void glfwMakeContextCurrent(GLFWwindow*p){if(SDL_GL_MakeCurrent(p?p->s:NULL,p?p->ctx:NULL))current=p;else platform_error();}
 GLFWAPI GLFWwindow*glfwGetCurrentContext(void){return current;}
 GLFWAPI GLFWglproc glfwGetProcAddress(const char*n){return (GLFWglproc)SDL_GL_GetProcAddress(n);}
 GLFWAPI int glfwExtensionSupported(const char*n){return SDL_GL_ExtensionSupported(n);}
-GLFWAPI void glfwSDLSetQueueLimit(int enabled){SDL_SetAtomicInt(&queue_enabled,!!enabled);}
+GLFWAPI void glfwSDLSetQueueLimit(int enabled) {
+    if (SDL_SetAtomicInt(&queue_enabled, !!enabled) != !!enabled)
+        SDL_AddAtomicInt(&queue_generation, 1);
+}
+
+/* Additive v1 extension ABI. No swap settings are applied on a loader thread:
+   each current context consumes changed policy at the next present. */
+GLFWAPI void glfwSDLSetPresentation(int option, int value) {
+    if (option == 0 && value >= EMBER_GAME && value <= EMBER_IMMEDIATE) {
+        if (SDL_SetAtomicInt(&swap_mode, value) != value) SDL_AddAtomicInt(&settings_generation, 1);
+    } else if (option == 1) {
+        int budget = ember_wait_budget(value);
+        if (SDL_SetAtomicInt(&wait_budget_ms, budget) != budget) SDL_AddAtomicInt(&queue_generation, 1);
+    } else if (option == 2) {
+        SDL_SetAtomicInt(&measure, !!value);
+    }
+}
+
+GLFWAPI int glfwSDLGetPresentation(int field) {
+    EmberInterval *s = current && current->interval.initialized ? &current->interval : NULL;
+    switch (field) {
+        case 0: return SDL_GetAtomicInt(&swap_mode);
+        case 1: return s ? s->requested : EMBER_INTERVAL_UNKNOWN;
+        case 2: return s ? s->effective : EMBER_INTERVAL_UNKNOWN;
+        case 3: return s ? s->fallback : EMBER_INTERVAL_UNKNOWN;
+        case 4: return SDL_GetAtomicInt(&wait_budget_ms);
+        case 5: return SDL_GetAtomicInt(&measure);
+        case 6: return SDL_GetHintBoolean(SDL_HINT_VIDEO_DOUBLE_BUFFER, false);
+        case 7: return SDL_GetHintBoolean(SDL_HINT_VIDEO_X11_NET_WM_BYPASS_COMPOSITOR, true);
+        case 8: return s ? s->game : EMBER_INTERVAL_UNKNOWN;
+        default: return EMBER_INTERVAL_UNKNOWN;
+    }
+}
+static bool ember_set_interval(int interval) { return SDL_GL_SetSwapInterval(interval); }
+static bool ember_get_interval(int *interval) { return SDL_GL_GetSwapInterval(interval); }
+static bool ember_refresh_interval(GLFWwindow *p, int game) {
+    EmberInterval temporary = {0};
+    EmberInterval *state = p ? &p->interval : &temporary;
+    if (p) {
+        // Do not mix timing samples from different VSync modes into one report.
+        if (state->initialized && (game != state->game ||
+                p->settings_generation != SDL_GetAtomicInt(&settings_generation))) {
+            SDL_memset(&p->timings, 0, sizeof(p->timings));
+            p->stats_announced = false;
+        }
+        p->settings_generation = SDL_GetAtomicInt(&settings_generation);
+    }
+    bool ok = ember_negotiate(state, game, SDL_GetAtomicInt(&swap_mode), SDL_GetAtomicInt(&adaptive_vsync) != 0,
+                              ember_set_interval, p ? ember_get_interval : NULL);
+    if (ok && (state->fallback != EMBER_OK || state->effective == EMBER_INTERVAL_UNKNOWN)) SDL_ClearError();
+    if (SDL_GetAtomicInt(&measure))
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+            "Ember SDL presentation: game=%d requested=%d effective=%d fallback=%d (INT_MIN=unknown)",
+            game, state->requested, state->effective, state->fallback);
+    return ok;
+}
+
 /* Query on the render thread; -1 means this context fell back after failure. */
 GLFWAPI int glfwSDLGetQueueLimitStatus(void){
     if(!SDL_GetAtomicInt(&queue_enabled))return 0;
@@ -139,6 +247,33 @@ GLFWAPI int glfwSDLGetQueueLimitStatus(void){
 GLFWAPI void glfwSwapBuffers(GLFWwindow*p){
     GLsync fence=NULL;
     EmberQueue*q=&p->queue;
+    const bool timed = SDL_GetAtomicInt(&measure) != 0;
+    if (current == p && p->settings_generation != SDL_GetAtomicInt(&settings_generation)) {
+        SDL_memset(&p->timings, 0, sizeof(p->timings));
+        p->stats_announced = false;
+        if (p->interval.initialized || SDL_GetAtomicInt(&swap_mode) != EMBER_GAME) {
+            if (!ember_refresh_interval(p, p->interval.game)) platform_error();
+        } else p->settings_generation = SDL_GetAtomicInt(&settings_generation);
+    }
+    int generation = SDL_GetAtomicInt(&queue_generation);
+    if (p->queue_generation != generation) {
+        p->queue_generation = generation;
+        SDL_memset(&p->timings, 0, sizeof(p->timings));
+        p->stats_announced = false;
+        // A deliberate settings change may retry a timeout; missing GL functions must be resolved again.
+        if (q->failed) SDL_memset(q, 0, sizeof(*q));
+    }
+    if (timed && !p->stats_announced) {
+        const char *driver = SDL_GetCurrentVideoDriver();
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+            "Ember SDL active: driver=%s mode=%d game=%d requested=%d effective=%d fallback=%d "
+            "limit=%d budget=%dms hintDouble=%d hintX11=%d (INT_MIN=unknown)",
+            driver ? driver : "?", glfwSDLGetPresentation(0), glfwSDLGetPresentation(8),
+            glfwSDLGetPresentation(1), glfwSDLGetPresentation(2), glfwSDLGetPresentation(3),
+            glfwSDLGetQueueLimitStatus(), glfwSDLGetPresentation(4), glfwSDLGetPresentation(6),
+            glfwSDLGetPresentation(7));
+    }
+    p->stats_announced = timed;
     if(SDL_GetAtomicInt(&queue_enabled) && !q->failed && SDL_GL_GetCurrentContext()==p->ctx){
         if(!q->loaded){
             q->fence=(PFNGLFENCESYNCPROC)SDL_GL_GetProcAddress("glFenceSync");
@@ -152,19 +287,28 @@ GLFWAPI void glfwSwapBuffers(GLFWwindow*p){
             if(!fence){q->failed=1;SDL_LogWarn(SDL_LOG_CATEGORY_VIDEO,"Ember SDL: fence creation failed; GPU queue limiter disabled for this context");}
         }
     }
+    uint64_t start = timed ? SDL_GetTicksNS() : 0;
     bool swapped=SDL_GL_SwapWindow(p->s);
+    uint64_t submitted = timed ? SDL_GetTicksNS() : 0;
     if(fence){
         if(!swapped)q->destroy(fence);
-        else if(!ember_wait_frame(q,fence))SDL_LogWarn(SDL_LOG_CATEGORY_VIDEO,"Ember SDL: GPU fence failed or timed out; queue limiter disabled for this context");
+        else if(!ember_wait_frame_for(q,fence,SDL_GetAtomicInt(&wait_budget_ms)))SDL_LogWarn(SDL_LOG_CATEGORY_VIDEO,"Ember SDL: GPU fence failed or timed out; queue limiter disabled for this context");
     }
-    if(!swapped)platform_error();
+    if(!swapped) { platform_error(); return; }
+    if (timed) {
+        EmberTimings *t = &p->timings;
+        ember_sample(t, submitted - start, fence ? SDL_GetTicksNS() - submitted : 0);
+        if (t->frames == 300) {
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                "Ember SDL CPU us/300 frames: swap mean=%.2f peak=%.2f fence mean=%.2f peak=%.2f (not scanout)",
+                t->swap_ns / 300000.0, t->max_swap_ns / 1000.0,
+                t->wait_ns / 300000.0, t->max_wait_ns / 1000.0);
+            SDL_memset(t, 0, sizeof(*t));
+        }
+    } else if (p->timings.frames) SDL_memset(&p->timings, 0, sizeof(p->timings));
 }
-GLFWAPI void glfwSwapInterval(int i){
-    int requested = (adaptive_vsync && i == 1) ? -1 : i;
-    if(SDL_GL_SetSwapInterval(requested)) return;
-    /* Adaptive swap is optional (notably unavailable in SDL's Wayland path). */
-    if(requested == -1 && SDL_GL_SetSwapInterval(1)) { SDL_ClearError(); return; }
-    platform_error();
+GLFWAPI void glfwSwapInterval(int i) {
+    if (!ember_refresh_interval(current, i)) platform_error();
 }
 GLFWAPI int glfwWindowShouldClose(GLFWwindow*p){return p->close;}
 GLFWAPI void glfwSetWindowShouldClose(GLFWwindow*p,int v){p->close=v;}
@@ -173,7 +317,13 @@ GLFWAPI void glfwGetFramebufferSize(GLFWwindow*p,int*w,int*h){SDL_GetWindowSizeI
 GLFWAPI void glfwGetWindowPos(GLFWwindow*p,int*x,int*y){SDL_GetWindowPosition(p->s,x,y);}
 GLFWAPI void glfwSetWindowPos(GLFWwindow*p,int x,int y){SDL_SetWindowPosition(p->s,x,y);}
 GLFWAPI void glfwSetWindowSize(GLFWwindow*p,int w,int h){SDL_SetWindowSize(p->s,w,h);}
-GLFWAPI void glfwSetWindowTitle(GLFWwindow*p,const char*t){SDL_SetWindowTitle(p->s,t);}
+/* LWJGL 3.4.1 eagerly resolves the getter, even on clients that only set a title. */
+GLFWAPI const char *glfwGetWindowTitle(GLFWwindow *window) {
+    return SDL_GetWindowTitle(window->s);
+}
+GLFWAPI void glfwSetWindowTitle(GLFWwindow *window, const char *title) {
+    if (!SDL_SetWindowTitle(window->s, title)) platform_error();
+}
 GLFWAPI void glfwShowWindow(GLFWwindow *window) {
     if (!(SDL_GetWindowFlags(window->s) & SDL_WINDOW_HIDDEN)) return;
     if (!SDL_ShowWindow(window->s)) { platform_error(); return; }
@@ -193,48 +343,6 @@ CB(Char,character,GLFWcharfun)  CB(CursorEnter,enter,GLFWcursorenterfun)
 #define BCB(N,F,T,I) GLFWAPI T glfwSet##N##Callback(GLFWwindow*p,T cb){T old=p->F;p->F=cb;p->batch_expected[I]=NULL;return old;}
 BCB(Key,key,GLFWkeyfun,0) BCB(CursorPos,motion,GLFWcursorposfun,1)
 BCB(MouseButton,button,GLFWmousebuttonfun,2) BCB(Scroll,scroll,GLFWscrollfun,3)
-static int keymap(SDL_Scancode s){if(s>=SDL_SCANCODE_A&&s<=SDL_SCANCODE_Z)return GLFW_KEY_A+s-SDL_SCANCODE_A;if(s>=SDL_SCANCODE_1&&s<=SDL_SCANCODE_9)return GLFW_KEY_1+s-SDL_SCANCODE_1;if(s>=SDL_SCANCODE_F1&&s<=SDL_SCANCODE_F12)return GLFW_KEY_F1+s-SDL_SCANCODE_F1;switch(s){
-case SDL_SCANCODE_0:return GLFW_KEY_0;
-case SDL_SCANCODE_SPACE:return GLFW_KEY_SPACE;
-case SDL_SCANCODE_ESCAPE:return GLFW_KEY_ESCAPE;
-case SDL_SCANCODE_TAB:return GLFW_KEY_TAB;
-case SDL_SCANCODE_BACKSPACE:return GLFW_KEY_BACKSPACE;
-case SDL_SCANCODE_INSERT:return GLFW_KEY_INSERT;
-case SDL_SCANCODE_DELETE:return GLFW_KEY_DELETE;
-case SDL_SCANCODE_RIGHT:return GLFW_KEY_RIGHT;
-case SDL_SCANCODE_LEFT:return GLFW_KEY_LEFT;
-case SDL_SCANCODE_DOWN:return GLFW_KEY_DOWN;
-case SDL_SCANCODE_UP:return GLFW_KEY_UP;
-case SDL_SCANCODE_HOME:return GLFW_KEY_HOME;
-case SDL_SCANCODE_END:return GLFW_KEY_END;
-case SDL_SCANCODE_PAGEUP:return GLFW_KEY_PAGE_UP;
-case SDL_SCANCODE_PAGEDOWN:return GLFW_KEY_PAGE_DOWN;
-case SDL_SCANCODE_CAPSLOCK:return GLFW_KEY_CAPS_LOCK;
-case SDL_SCANCODE_SCROLLLOCK:return GLFW_KEY_SCROLL_LOCK;
-case SDL_SCANCODE_NUMLOCKCLEAR:return GLFW_KEY_NUM_LOCK;
-case SDL_SCANCODE_PRINTSCREEN:return GLFW_KEY_PRINT_SCREEN;
-case SDL_SCANCODE_PAUSE:return GLFW_KEY_PAUSE;
-case SDL_SCANCODE_RETURN:return GLFW_KEY_ENTER;
-case SDL_SCANCODE_LSHIFT:return GLFW_KEY_LEFT_SHIFT;
-case SDL_SCANCODE_RSHIFT:return GLFW_KEY_RIGHT_SHIFT;
-case SDL_SCANCODE_LCTRL:return GLFW_KEY_LEFT_CONTROL;
-case SDL_SCANCODE_RCTRL:return GLFW_KEY_RIGHT_CONTROL;
-case SDL_SCANCODE_LALT:return GLFW_KEY_LEFT_ALT;
-case SDL_SCANCODE_RALT:return GLFW_KEY_RIGHT_ALT;
-case SDL_SCANCODE_LGUI:return GLFW_KEY_LEFT_SUPER;
-case SDL_SCANCODE_RGUI:return GLFW_KEY_RIGHT_SUPER;
-case SDL_SCANCODE_MINUS:return GLFW_KEY_MINUS;
-case SDL_SCANCODE_EQUALS:return GLFW_KEY_EQUAL;
-case SDL_SCANCODE_LEFTBRACKET:return GLFW_KEY_LEFT_BRACKET;
-case SDL_SCANCODE_RIGHTBRACKET:return GLFW_KEY_RIGHT_BRACKET;
-case SDL_SCANCODE_BACKSLASH:return GLFW_KEY_BACKSLASH;
-case SDL_SCANCODE_SEMICOLON:return GLFW_KEY_SEMICOLON;
-case SDL_SCANCODE_APOSTROPHE:return GLFW_KEY_APOSTROPHE;
-case SDL_SCANCODE_GRAVE:return GLFW_KEY_GRAVE_ACCENT;
-case SDL_SCANCODE_COMMA:return GLFW_KEY_COMMA;
-case SDL_SCANCODE_PERIOD:return GLFW_KEY_PERIOD;
-case SDL_SCANCODE_SLASH:return GLFW_KEY_SLASH;
-default:return GLFW_KEY_UNKNOWN;}}
 static int mods(SDL_Keymod m){return ((m&SDL_KMOD_SHIFT)?1:0)|((m&SDL_KMOD_CTRL)?2:0)|((m&SDL_KMOD_ALT)?4:0)|((m&SDL_KMOD_GUI)?8:0);}
 static int mouse(int b){return b==1?0:b==3?1:b==2?2:b-1;}
 /* Cache delivered values separately: logical size, framebuffer size and DPI
@@ -347,7 +455,7 @@ GLFWAPI void glfwPollEvents(void){batch_active=false;SDL_Event e;while(SDL_PollE
 GLFWAPI void glfwWaitEventsTimeout(double t){SDL_Event e;if(SDL_WaitEventTimeout(&e,(int)(t*1000)))dispatch(&e);glfwPollEvents();}
 GLFWAPI int glfwGetKey(GLFWwindow*p,int k){int sc=glfwGetKeyScancode(k);return sc<0?GLFW_RELEASE:SDL_GetKeyboardState(NULL)[sc];}
 GLFWAPI int glfwGetKeyScancode(int k){return k>=0&&k<=GLFW_KEY_LAST?reverse_keys[k]:-1;}
-GLFWAPI const char*glfwGetKeyName(int k,int s){if(k!=-1)s=glfwGetKeyScancode(k);return s<0?NULL:SDL_GetKeyName(SDL_GetKeyFromScancode(s,0,false));}
+GLFWAPI const char*glfwGetKeyName(int k,int s){if(k!=-1)s=glfwGetKeyScancode(k);return s<0||s>=SDL_SCANCODE_COUNT?NULL:SDL_GetKeyName(SDL_GetKeyFromScancode(s,0,false));}
 GLFWAPI void glfwGetCursorPos(GLFWwindow*p,double*x,double*y){if(x)*x=p->mx;if(y)*y=p->my;}
 GLFWAPI void glfwSetCursorPos(GLFWwindow*p,double x,double y){p->mx=x;p->my=y;if(p->cursor!=GLFW_CURSOR_DISABLED)SDL_WarpMouseInWindow(p->s,x,y);}
 GLFWAPI void glfwSetInputMode(GLFWwindow*p,int m,int v){if(m==GLFW_CURSOR){p->cursor=v;SDL_SetWindowRelativeMouseMode(p->s,v==GLFW_CURSOR_DISABLED);if(v==GLFW_CURSOR_NORMAL)SDL_ShowCursor();else SDL_HideCursor();}}
@@ -373,7 +481,10 @@ static SDL_DisplayID fullscreen_display(SDL_DisplayID requested, SDL_DisplayID c
     return requested;
 }
 GLFWAPI void glfwSDLConfigure(int adaptive, int policy) {
-    adaptive_vsync=!!adaptive;
+    configured = true;
+    if (SDL_SetAtomicInt(&adaptive_vsync, !!adaptive) != !!adaptive) {
+        SDL_AddAtomicInt(&settings_generation, 1);
+    }
     if(policy>=0 && policy<=3) fullscreen_policy=policy;
 }
 GLFWAPI void glfwSetWindowMonitor(GLFWwindow*p,GLFWmonitor*m,int x,int y,int w,int h,int hz){
@@ -514,6 +625,19 @@ static void* native_pointer(GLFWwindow*w,const char*property){
 }
 GLFWAPI void*glfwGetWin32Window(GLFWwindow*w){return native_pointer(w,SDL_PROP_WINDOW_WIN32_HWND_POINTER);}
 GLFWAPI void*glfwGetCocoaWindow(GLFWwindow*w){return native_pointer(w,SDL_PROP_WINDOW_COCOA_WINDOW_POINTER);}
+#ifdef __APPLE__
+extern void *ember_cocoa_content_view(void *native_window);
+#endif
+GLFWAPI void *glfwGetCocoaView(GLFWwindow *window) {
+#ifdef __APPLE__
+    void *native = glfwGetCocoaWindow(window);
+    return native ? ember_cocoa_content_view(native) : NULL;
+#else
+    (void)window;
+    unsupported("Cocoa views are available only on macOS");
+    return NULL;
+#endif
+}
 GLFWAPI void*glfwGetWaylandWindow(GLFWwindow*w){return native_pointer(w,SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER);}
 GLFWAPI void*glfwGetWaylandDisplay(void){return SDL_GetPointerProperty(SDL_GetGlobalProperties(),SDL_PROP_GLOBAL_VIDEO_WAYLAND_WL_DISPLAY_POINTER,NULL);}
 GLFWAPI void*glfwGetX11Display(void){return windows?SDL_GetPointerProperty(SDL_GetWindowProperties(windows->s),SDL_PROP_WINDOW_X11_DISPLAY_POINTER,NULL):NULL;}
@@ -529,3 +653,5 @@ GLFWAPI unsigned int glfwGetCocoaMonitor(GLFWmonitor*m){unsupported("Native Coco
 GLFWAPI void glfwSetX11SelectionString(const char*s){if(!SDL_SetPrimarySelectionText(s))platform_error();}
 GLFWAPI const char*glfwGetX11SelectionString(void){static char*text;SDL_free(text);text=SDL_GetPrimarySelectionText();return text;}
 GLFWAPI GLFWwindow*glfwAttachWin32Window(void*handle,GLFWwindow*share){unsupported("Attaching externally owned Win32 windows is not supported");return NULL;}
+
+#include "vulkan_unavailable.h"

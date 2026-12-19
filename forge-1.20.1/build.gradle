@@ -1,4 +1,3 @@
-plugins { id 'net.neoforged.moddev.legacyforge' }
 ext.minecraftVersion = '1.20.1'
 ext.loaderName = 'forge'
 apply from: rootProject.file('gradle/platform.gradle')

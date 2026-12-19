@@ -1,0 +1,22 @@
+license="MIT"
+[[mods]]
+modId="sdlbackport"
+version="${mod_version}"
+displayName="Ember SDL"
+authors="GlitchSlayed"
+logoFile="assets/sdlbackport/textures/gui/logo.png"
+description="SDL3 window, input and presentation backend. Configure in config/ember-sdl.properties."
+[[dependencies.sdlbackport]]
+modId="neoforge"
+type="required"
+versionRange="[${loader_version},)"
+ordering="NONE"
+side="CLIENT"
+[[dependencies.sdlbackport]]
+modId="minecraft"
+type="required"
+versionRange="[${minecraft}]"
+ordering="NONE"
+side="CLIENT"
+[[mixins]]
+config="ember-sdl.mixins.json"

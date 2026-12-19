@@ -1,11 +1,5 @@
-plugins {
-    id 'base'
-    id 'net.neoforged.moddev' version '2.0.149' apply false
-    id 'net.neoforged.moddev.legacyforge' version '2.0.149' apply false
-    id 'fabric-loom' version '1.16.3' apply false
-}
 allprojects {
-    group = rootProject.mod_group_id
+    if (project == rootProject || project.name == "common") group = rootProject.mod_group_id
     version = rootProject.mod_version
     repositories {
         mavenCentral()
@@ -14,6 +8,7 @@ allprojects {
     }
 }
 tasks.register('verifyReleaseNatives') {
+    inputs.dir(file('native/dist'))
     def manifest = file('native/platforms.properties')
     inputs.file(manifest)
     doLast {

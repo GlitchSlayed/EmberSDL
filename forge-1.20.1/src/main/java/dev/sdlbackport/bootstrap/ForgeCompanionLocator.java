@@ -15,12 +15,12 @@ public final class ForgeCompanionLocator extends AbstractJarFileModLocator {
                 "SDL was not selected by the early window. Keeping the existing GLFW backend; check early-window provider conflicts.");
             return;
         }
-        NativeBootstrap.prepare(true);
+        NativeBootstrap.prepare(true, net.minecraftforge.fml.loading.FMLPaths.CONFIGDIR.get());
     }
     @Override public Stream<Path> scanCandidates() {
         try (var stream = getClass().getResourceAsStream("/META-INF/sdlbackport/companion.jar")) {
             if (stream == null) throw new java.io.IOException("Missing Ember SDL companion");
-            return Stream.of(NativeBootstrap.extract(stream.readAllBytes(), "ember-sdl-companion.jar"));
+            return Stream.of(NativeBootstrap.extract(stream, "ember-sdl-companion.jar"));
         } catch (java.io.IOException e) { throw new IllegalStateException("Cannot register Ember SDL", e); }
     }
 }

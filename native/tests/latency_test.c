@@ -22,6 +22,20 @@ int main(void){
  CHECK(fullscreen_display(1,2,3,2,true)==3);
  CHECK(fullscreen_display(1,2,3,3,true)==1);
  CHECK(fullscreen_display(1,0,3,1,true)==1);
+ /* A controller or another SDL client may own these before GLFW starts. */
+ CHECK(SDL_InitSubSystem(SDL_INIT_GAMEPAD | SDL_INIT_VIDEO));
+ glfwTerminate();
+ CHECK(SDL_WasInit(SDL_INIT_VIDEO) == SDL_INIT_VIDEO);
+ CHECK(SDL_WasInit(SDL_INIT_GAMEPAD) == SDL_INIT_GAMEPAD);
+ CHECK(glfwInit());
+ CHECK(glfwInit());
+ glfwTerminate();
+ glfwTerminate();
+ CHECK(SDL_WasInit(SDL_INIT_VIDEO) == SDL_INIT_VIDEO);
+ CHECK(SDL_WasInit(SDL_INIT_GAMEPAD) == SDL_INIT_GAMEPAD);
+ SDL_QuitSubSystem(SDL_INIT_VIDEO);
+ CHECK(SDL_WasInit(SDL_INIT_VIDEO) == 0);
+ SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
  CHECK(glfwInit());
  glfwDefaultWindowHints();
 
@@ -41,6 +55,10 @@ int main(void){
  glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
  GLFWwindow *policy_window = glfwCreateWindow(64, 64, "attribute regression", NULL, NULL);
  CHECK(policy_window);
+ CHECK(!SDL_strcmp(glfwGetWindowTitle(policy_window), "attribute regression"));
+ glfwSetWindowTitle(policy_window, "new title");
+ CHECK(!SDL_strcmp(glfwGetWindowTitle(policy_window), "new title"));
+ glfwDestroyWindow(NULL);
  CHECK(glfwGetWindowAttrib(policy_window, GLFW_AUTO_ICONIFY) == GLFW_TRUE);
  CHECK(glfwGetWindowAttrib(policy_window, GLFW_FOCUS_ON_SHOW) == GLFW_TRUE);
  glfwSetWindowAttrib(policy_window, GLFW_AUTO_ICONIFY, GLFW_FALSE);
@@ -64,13 +82,27 @@ int main(void){
  glfwDefaultWindowHints();
  CHECK(!x11_class_hint && !x11_instance_hint && !wayland_app_id_hint && !cocoa_frame_hint);
 
- adaptive_vsync=0;swap_count=0;glfwSwapInterval(0);CHECK(swap_count==1&&swaps[0]==0);
- adaptive_vsync=1;swap_count=0;glfwSwapInterval(1);CHECK(swap_count==2&&swaps[0]==-1&&swaps[1]==1);
+ glfwSDLConfigure(0,0);swap_count=0;glfwSwapInterval(0);CHECK(swap_count==1&&swaps[0]==0);
+ glfwSDLConfigure(1,0);swap_count=0;glfwSwapInterval(1);CHECK(swap_count==2&&swaps[0]==-1&&swaps[1]==1);
  swap_count=0;glfwSwapInterval(0);CHECK(swap_count==1&&swaps[0]==0);
- fail_all=1;swap_count=0;glfwSwapInterval(1);CHECK(glfwGetError(NULL)==GLFW_PLATFORM_ERROR);
- fail_all=0;adaptive_vsync=0;
+ fail_all=1;swap_count=0;
+ SDL_SetError("swap failure fixture");
+ glfwSwapInterval(1);
+ SDL_SetError("unrelated later call");
+ const char *description;
+ CHECK(glfwGetError(&description)==GLFW_PLATFORM_ERROR);
+ CHECK(SDL_strstr(description, "glfwSwapInterval: swap failure fixture") != NULL);
+ CHECK(SDL_strstr(description, "SDL video active") != NULL);
+ fail_all=0;glfwSDLConfigure(0,0);
  CHECK(SDL_GetHintBoolean(SDL_HINT_VIDEO_DOUBLE_BUFFER,false));
  CHECK(glfwGetKeyScancode(GLFW_KEY_A)==SDL_SCANCODE_A);
+ for(int k=GLFW_KEY_KP_0;k<=GLFW_KEY_KP_EQUAL;k++)
+    CHECK(keymap(glfwGetKeyScancode(k))==k);
+ for(int k=GLFW_KEY_F1;k<=GLFW_KEY_F24;k++)
+    CHECK(keymap(glfwGetKeyScancode(k))==k);
+ CHECK(glfwGetKeyScancode(GLFW_KEY_MENU)==SDL_SCANCODE_APPLICATION);
+ CHECK(glfwGetKeyScancode(GLFW_KEY_KP_0)==SDL_SCANCODE_KP_0);
+ CHECK(glfwGetKeyName(GLFW_KEY_UNKNOWN,SDL_SCANCODE_COUNT)==NULL);
  CHECK(glfwGetKeyScancode(-1)==-1);
  CHECK(glfwGetKeyScancode(GLFW_KEY_LAST+1)==-1);
  GLFWwindow*w=glfwCreateWindow(320,240,"latency contract",NULL,NULL);CHECK(w);
@@ -78,6 +110,16 @@ int main(void){
  CHECK(glfwGetWindowAttrib(w,GLFW_DECORATED)==GLFW_TRUE);
  CHECK(glfwGetCurrentContext()==NULL);CHECK(SDL_GL_GetCurrentContext()==NULL);
  glfwMakeContextCurrent(w);CHECK(glfwGetCurrentContext()==w);
+ glfwSDLSetPresentation(0, EMBER_IMMEDIATE);
+ swap_count=0;glfwSwapInterval(1);
+ CHECK(swap_count==1&&swaps[0]==0);
+ CHECK(glfwSDLGetPresentation(1)==0 && glfwSDLGetPresentation(8)==1);
+ glfwSDLSetPresentation(1, -10); CHECK(glfwSDLGetPresentation(4)==1);
+ glfwSDLSetPresentation(1, 999); CHECK(glfwSDLGetPresentation(4)==50);
+ glfwSDLSetPresentation(0, EMBER_GAME);
+ glfwSwapBuffers(w);
+ CHECK(swap_count==2&&swaps[1]==1);
+ CHECK(glfwSDLGetPresentation(1)==1 && glfwSDLGetPresentation(8)==1);
  GLFWwindow*second=glfwCreateWindow(160,120,"shared",NULL,w);CHECK(second);
  CHECK(glfwGetCurrentContext()==w);CHECK(SDL_GL_GetCurrentContext()==w->ctx);
  SDL_Thread*t=SDL_CreateThread(other_thread,"context-isolation",NULL);CHECK(t);SDL_WaitThread(t,NULL);

@@ -1,9 +1,17 @@
 apply plugin: 'java-library'
+apply from: rootProject.file('gradle/natives.gradle')
+def module = project.name
 java.toolchain.languageVersion = JavaLanguageVersion.of(21)
 java.withSourcesJar()
 base.archivesName = "EmberSDL-${minecraftVersion}-${loaderName}"
+sourceSets.test {
+    java.setSrcDirs([rootProject.file(module + "/src/test/java")])
+    resources.setSrcDirs([rootProject.file(module + "/src/test/resources")])
+}
 sourceSets.main {
-    java.srcDirs rootProject.file('common/src/main/java'), rootProject.file('common/src/client/java'), rootProject.file("versions/${minecraftVersion}/src/main/java")
+    java.setSrcDirs([rootProject.file(module + "/src/main/java")])
+    resources.setSrcDirs([rootProject.file(module + "/src/main/resources")])
+    java.srcDirs rootProject.file('common/src/main/java'), rootProject.file('common/src/client/java'), rootProject.file('common/src/mixin/java'), rootProject.file("versions/${minecraftVersion}/src/main/java")
     resources.srcDirs rootProject.file('common/src/main/resources'), rootProject.file("versions/${minecraftVersion}/src/main/resources")
 }
 tasks.withType(JavaCompile).configureEach {
@@ -16,14 +24,6 @@ tasks.named('processResources') {
         expand(mod_version: project.version)
     }
 }
-tasks.named('jar') {
-    from(rootProject.file('native/dist')) { into 'natives' }
-    from(rootProject.file('native/platforms.properties')) { into 'META-INF/ember-sdl' }
-    from(rootProject.file('LICENSE'))
-    from(rootProject.file('native/licenses')) { into 'META-INF/licenses' }
-    if (providers.gradleProperty('nativeRelease').isPresent()) dependsOn rootProject.tasks.named('verifyReleaseNatives')
-}
-
 tasks.named('jar') {
     if (loaderName != 'fabric') archiveClassifier = providers.gradleProperty('nativeRelease').isPresent() ? '' : 'local'
 }

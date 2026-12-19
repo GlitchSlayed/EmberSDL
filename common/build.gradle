@@ -5,3 +5,17 @@ dependencies {
     compileOnly 'org.lwjgl:lwjgl:3.3.1'
     compileOnly 'org.lwjgl:lwjgl-glfw:3.3.1'
 }
+
+// The Linux offscreen test resolves core JNI libraries, never stock GLFW natives.
+['3.2.2', '3.3.1', '3.3.3', '3.4.1'].each { api ->
+    def isolated = configurations.create("bridgeSmoke_" + api.replace('.', '_')) { canBeConsumed = false }
+    dependencies.add(isolated.name, "org.lwjgl:lwjgl:${api}:natives-linux") { transitive = false }
+    dependencies.add(isolated.name, "org.lwjgl:lwjgl:${api}") { transitive = false }
+    dependencies.add(isolated.name, "org.lwjgl:lwjgl-glfw:${api}") { transitive = false }
+}
+tasks.register('prepareBridgeSmoke') {
+    dependsOn 'classes'
+    def apis = configurations.findAll { it.name.startsWith('bridgeSmoke_') }
+    inputs.files(apis)
+    doLast { apis.each { it.resolve() } }
+}

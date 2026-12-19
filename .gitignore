@@ -46,3 +46,10 @@ repo/
 /native/dist/
 
 logs/
+
+# Stonecutter node workdirs. versions/1.20.1 and /1.21.1 remain hand-written.
+/versions/fabric-*/
+/versions/forge-*/
+/versions/neoforge-*/
+__pycache__/
+*.pyc

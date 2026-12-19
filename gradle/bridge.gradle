@@ -1,0 +1,100 @@
+// These nodes target launcher and LWJGL APIs, not decompiled Minecraft. The
+// standard Java plugin suffices, even across the 26.1 mapping boundary.
+def matrix = new Properties()
+rootProject.file('gradle/targets.properties').withInputStream { matrix.load(it) }
+def node = project.name
+def (loader, mc) = node.split('-', 2)
+def (adapter, bytecode, loaderVersion, lwjgl) = matrix.getProperty(node).split('\\|')
+def targetLevel = bytecode.toInteger()
+def service = adapter == 'service'
+def nested = !service && loader != 'fabric'
+def nativeRelease = providers.gradleProperty('nativeRelease').isPresent()
+def entry = service ? 'forge16' : loader == 'forge' ? 'forge18' : loader
+def shared = rootProject.file('common/src/main/java')
+def bridge = rootProject.file('ports')
+def flags = [mod_version: project.version, minecraft: mc, loader_version: loaderVersion,
+             java_release: bytecode, mixin_level: targetLevel == 8 ? 'JAVA_8' : targetLevel == 17 ? 'JAVA_17' : 'JAVA_21']
+
+base.archivesName = "EmberSDL-${mc}-${loader}"
+java.toolchain.languageVersion = JavaLanguageVersion.of(targetLevel == 25 ? 25 : 21)
+repositories {
+    maven { url = 'https://maven.fabricmc.net/' }
+    maven { url = 'https://maven.minecraftforge.net/' }
+    maven { url = 'https://maven.neoforged.net/releases/' }
+}
+dependencies {
+    compileOnly("org.lwjgl:lwjgl:${lwjgl}") { transitive = false }
+    compileOnly("org.lwjgl:lwjgl-glfw:${lwjgl}") { transitive = false }
+    if (!service) {
+        // The packet contains no Mixin library. Do not process or remap exact runtime selectors.
+        compileOnly('net.fabricmc:sponge-mixin:0.17.0+mixin.0.8.7') { transitive = false }
+        compileOnly('org.ow2.asm:asm-tree:9.9.1')
+    }
+    if (loader == 'fabric') {
+        compileOnly("net.fabricmc:fabric-loader:${loaderVersion}") { transitive = false }
+    } else if (service) {
+        compileOnly('cpw.mods:modlauncher:8.1.3') { transitive = false }
+        compileOnly('net.sf.jopt-simple:jopt-simple:5.0.4')
+    } else if (loader == 'forge') {
+        compileOnly("net.minecraftforge:fmlloader:${mc}-${loaderVersion}") { transitive = false }
+        compileOnly("net.minecraftforge:javafmllanguage:${mc}-${loaderVersion}") { transitive = false }
+        compileOnly('net.minecraftforge:forgespi:4.0.15-4.x') { transitive = false }
+        compileOnly('cpw.mods:modlauncher:9.1.3') { transitive = false }
+    } else {
+        compileOnly('net.neoforged.fancymodloader:loader:11.0.15') { transitive = false }
+        compileOnly('net.neoforged:mergetool:2.0.0:api') { transitive = false }
+    }
+}
+
+sourceSets.main {
+    java.setSrcDirs([shared, new File(bridge, entry + '/java')])
+    resources.setSrcDirs([new File(bridge, entry + '/resources')])
+    if (service) {
+        java.exclude '**/BatchedInput.java', '**/InputCompatibility.java'
+    } else {
+        java.srcDir new File(bridge, 'client/java')
+        java.srcDir rootProject.file('common/src/mixin/java')
+        resources.srcDirs new File(bridge, 'client/resources'), rootProject.file('common/src/main/resources')
+        if (loader == 'fabric') {
+            java.srcDir rootProject.file('loaders/fabric/src/main/java')
+            java.exclude '**/EmberFabric.java', '**/EmberModMenu.java'
+        }
+    }
+}
+tasks.named('compileJava') {
+    options.release = targetLevel
+    options.encoding = 'UTF-8'
+    options.compilerArgs += ['-proc:none']
+}
+tasks.named('processResources') {
+    inputs.properties(flags)
+    filesMatching(['fabric.mod.json', 'META-INF/mods.toml', 'META-INF/neoforge.mods.toml', 'ember-sdl.mixins.json']) {
+        expand(flags)
+    }
+}
+
+apply from: rootProject.file('gradle/natives.gradle')
+if (nested) {
+    def companion = tasks.register('companionJar', Jar) {
+        dependsOn tasks.named('classes')
+        destinationDirectory = layout.buildDirectory.dir('companion')
+        archiveFileName = 'companion.jar'
+        from(sourceSets.main.output) {
+            include 'dev/sdlbackport/*.class', 'dev/sdlbackport/mixin/**',
+                    'assets/**', 'ember-sdl.mixins.json', 'META-INF/*mods.toml'
+        }
+        manifest.attributes('Automatic-Module-Name':'dev.sdlbackport.companion', 'FMLModType':'MOD')
+        if (loader == 'forge') manifest.attributes('MixinConfigs':'ember-sdl.mixins.json')
+    }
+    tasks.named('jar') {
+        exclude 'dev/sdlbackport/*.class', 'dev/sdlbackport/mixin/**', 'assets/**',
+                'ember-sdl.mixins.json', 'META-INF/*mods.toml'
+        from(companion) { into 'META-INF/sdlbackport' }
+    }
+}
+tasks.named('jar') {
+    archiveClassifier = nativeRelease ? '' : 'local'
+    if (loader != 'fabric')
+        manifest.attributes('Automatic-Module-Name':'dev.sdlbackport.bootstrap', 'FMLModType':'LIBRARY')
+    manifest.attributes('EmberSDL-Target':node, 'Implementation-Version':project.version.toString())
+}

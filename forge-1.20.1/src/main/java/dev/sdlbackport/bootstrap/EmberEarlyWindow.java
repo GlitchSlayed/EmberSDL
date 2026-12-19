@@ -14,7 +14,7 @@ public final class EmberEarlyWindow implements ImmediateWindowProvider {
     private DisplayWindow delegate;
     @Override public String name() { return "fmlearlywindow"; }
     @Override public Runnable initialize(String[] arguments) {
-        NativeBootstrap.prepare(true);
+        NativeBootstrap.prepare(true, NativeBootstrap.gameConfig(arguments));
         delegate = new DisplayWindow();
         return delegate.initialize(arguments);
     }

@@ -1,7 +1,18 @@
 name: Multiloader release JARs
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
 jobs:
   native:
     strategy:
@@ -15,8 +26,10 @@ jobs:
           - {os: macos-15-intel, platform: macos-x86_64}
           - {os: macos-latest, platform: macos-arm64}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: {persist-credentials: false}
       - name: Linux desktop dependencies
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxtst-dev libgl1-mesa-dev libegl1-mesa-dev libwayland-dev libxkbcommon-dev libdecor-0-dev wayland-protocols
@@ -28,95 +41,61 @@ jobs:
           mkdir -p staging/${{ matrix.platform }}
           find native/build -type f \( -name 'libglfw_sdl.so' -o -name 'libglfw_sdl.dylib' -o -name 'glfw_sdl.dll' \) -exec cp '{}' staging/${{ matrix.platform }}/ \;
           test "$(find staging -type f | wc -l)" -eq 1
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: native-${{ matrix.platform }}
           path: staging/
           if-no-files-found: error
-  bsd:
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [freebsd, openbsd, netbsd]
-    steps:
-      - uses: actions/checkout@v7
-      - name: FreeBSD native build
-        if: matrix.os == 'freebsd'
-        uses: vmactions/freebsd-vm@v1
-        with:
-          release: '14.3'
-          usesh: true
-          prepare: pkg install -y cmake ninja pkgconf git libX11 libXext libXcursor libXi libXfixes libXrandr libXScrnSaver mesa-libs
-          run: sh native/ci/build-bsd.sh
-      - name: OpenBSD native build
-        if: matrix.os == 'openbsd'
-        uses: vmactions/openbsd-vm@v1
-        with:
-          release: '7.7'
-          usesh: true
-          prepare: pkg_add cmake ninja pkgconf git
-          run: sh native/ci/build-bsd.sh
-      - name: NetBSD native build
-        if: matrix.os == 'netbsd'
-        uses: vmactions/netbsd-vm@v1
-        with:
-          release: '10.1'
-          usesh: true
-          cache-after-prepare: true
-          prepare: |
-            /usr/sbin/pkg_add pkgin
-            /usr/pkg/bin/pkgin -y install cmake ninja-build pkgconf git
-            for s in xbase xcomp; do /usr/pkg/bin/curl -fsSL "https://archive.netbsd.org/pub/NetBSD-archive/NetBSD-10.1/amd64/binary/sets/${s}.tar.xz" | tar -C / -xJpf -; done
-          run: export PATH=/usr/pkg/bin:$PATH; sh native/ci/build-bsd.sh
-      - uses: actions/upload-artifact@v7
-        with:
-          name: native-${{ matrix.os }}-x86_64
-          path: staging/
-          if-no-files-found: error
   jar:
-    needs: [native, bsd]
+    needs: [native]
     runs-on: ubuntu-22.04
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-java@v6
-        with: {distribution: temurin, java-version: '21'}
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: {persist-credentials: false}
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: |
+            25
+            21
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: native-*
           path: native/dist
           merge-multiple: true
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with: {python-version: '3.12'}
-      - uses: gradle/actions/setup-gradle@v6
-      - run: chmod +x gradlew && ./gradlew -PnativeRelease check assembleRelease
-      - name: Verify loader packaging
-        run: python3 tools/verify-artifacts.py
-      - name: Verify unified native payloads
-        run: |
-          for jar in {forge-1.20.1,fabric-1.20.1,neoforge-1.21.1,fabric-1.21.1}/build/libs/EmberSDL-*.jar; do
-            case "$jar" in *-sources.jar) continue;; esac
-            python3 native/ci/verify-unified.py "$jar"
-          done
-      - uses: actions/upload-artifact@v7
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
         with:
-          name: EmberSDL-four-variants-unified-OS
+          cache-provider: basic
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      - name: Build, check and assemble the ten Stonecutter nodes
+        run: ./gradlew --console=plain -PnativeRelease build assembleRelease
+      - name: Verify all ten outputs and their six native payloads
+        run: python3 tools/verify-artifacts.py --release
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: EmberSDL-ten-variants-unified-OS
+          compression-level: 0 # JARs are already compressed
           path: |
-            forge-1.20.1/build/libs/*.jar
-            fabric-1.20.1/build/libs/*.jar
-            neoforge-1.21.1/build/libs/*.jar
-            fabric-1.21.1/build/libs/*.jar
+            *-*/build/libs/EmberSDL-*.jar
+            !*-*/build/libs/EmberSDL-*-sources.jar
+            !*-*/build/libs/EmberSDL-*-dev.jar
           if-no-files-found: error
+  # Keep the existing public release allowlist until the new client rows pass.
   github_release:
     needs: [jar]
+    permissions:
+      contents: write
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: EmberSDL-four-variants-unified-OS
+          name: EmberSDL-ten-variants-unified-OS
           path: release
-      - uses: softprops/action-gh-release@v3
+      - uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3
         with:
           prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: true
@@ -139,11 +118,11 @@ jobs:
           - {module: neoforge-1.21.1, loader: neoforge, mc: '1.21.1', label: 'NeoForge 1.21.1'}
           - {module: fabric-1.21.1, loader: fabric, mc: '1.21.1', label: 'Fabric 1.21.1'}
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: EmberSDL-four-variants-unified-OS
+          name: EmberSDL-ten-variants-unified-OS
           path: release
-      - uses: Kir-Antipov/mc-publish@v3
+      - uses: Kira-NT/mc-publish@c23376546a97f5ba7984e94445da359459b14419 # v3
         with:
           modrinth-id: qJjN89ho
           modrinth-token: ${{ secrets.MODRINTH_TOKEN }}

@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "sdlbackport",
+  "version": "${mod_version}",
+  "name": "Ember SDL",
+  "authors": ["GlitchSlayed"],
+  "description": "SDL3 window, input and presentation backend. Configure in config/ember-sdl.properties.",
+  "license": "MIT",
+  "icon": "assets/sdlbackport/textures/gui/logo.png",
+  "environment": "client",
+  "entrypoints": {
+    "preLaunch": ["dev.sdlbackport.fabric.EmberPreLaunch"],
+    "client": ["dev.sdlbackport.fabric.PortClient"]
+  },
+  "mixins": ["ember-sdl.mixins.json"],
+  "depends": {
+    "fabricloader": ">=${loader_version}",
+    "minecraft": "${minecraft}",
+    "java": ">=${java_release}"
+  }
+}

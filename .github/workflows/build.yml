@@ -1,26 +1,40 @@
 name: Source checks
-on: [push, pull_request, workflow_dispatch]
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   check:
     runs-on: ubuntu-22.04
+    timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-java@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: {persist-credentials: false}
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with: {distribution: temurin, java-version: '21'}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with: {python-version: '3.12'}
+      - name: Run dependency-free contracts
+        run: python3 tools/check-offline.py
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
         with:
-          java-version: '21'
-          distribution: temurin
-      - uses: actions/setup-python@v7
-        with:
-          python-version: '3.12'
-      - uses: gradle/actions/setup-gradle@v6
-      - name: Build all four variants and run Java checks
-        run: chmod +x gradlew && ./gradlew build
-      - name: Check production metadata, remapping and class versions
-        run: python3 tools/verify-artifacts.py
+          cache-provider: basic
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      - name: Prepare only the shared LWJGL bridge and smoke-test classpath
+        # The full mapped Stonecutter graph is built once in the packaging job.
+        run: ./gradlew --console=plain -Pember.portsOnly=true :common:prepareBridgeSmoke
       - name: Native test prerequisites
-        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build libegl1 libgl1-mesa-dri
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends cmake ninja-build libegl1 libgl1-mesa-dri
       - name: Offscreen native tests (not release binaries)
         run: |
           cmake -S native -B native/build -G Ninja -DSDL_BACKPORT_TESTS=ON -DSDL_UNIX_CONSOLE_BUILD=ON -DSDL_X11=OFF -DSDL_WAYLAND=OFF

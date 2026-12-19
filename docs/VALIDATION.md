@@ -1,4 +1,64 @@
-# 0.7.0-alpha validation — 2026-12-01
+# 0.8.0-alpha.1 validation • 2026-12-19
+
+**Source candidate only.** No new mod JARs, native release binaries, CI runs,
+real client launches or latency improvements have been verified for this version.
+
+| Nodes | Evidence for this revision | Not yet verified |
+|---|---|---|
+| Forge + Fabric 1.16.5 | Client/server selection and settings against Java 8-level test doubles. Forge registers an early service only. | Actual ModLauncher 8 service order, splash and Fabric prelaunch, layouts, input. |
+| Forge + Fabric 1.18.2 | Java 17-level test doubles; Forge locator, companion extraction and Fabric client startup. | Real loader discovery, callback/poll injection, renderer startup. |
+| Forge + Fabric 1.20.1 | Original mapped source retained. Shared screen transaction fixture at language level 17. | Loom and Forge remap/refmap verification, game, native and renderer tests. |
+| NeoForge + Fabric 1.21.1 | Original mapped source retained. Shared screen transaction fixture at language level 21. | FML 4/Mod Menu/Sodium integration, actual UI rendering, game and native tests. |
+| NeoForge + Fabric 26.1.2 | FML 11 and Fabric entrypoint doubles, missing launch target and data/server checks. Java 21 syntax fixture only. | Java 25 compilation, real FML/loader APIs and containers, game and graphics tests. |
+
+## Ran on Linux x86-64
+
+- `python3 tools/check-offline.py` passed: ten-node source inventory, six desktop
+  platform keys, loader template/resource checks, Java configuration rollback,
+  extraction cleanup and hint staging, override and Ixeris guards, six loader
+  control-flow fixtures and both mapped screen fixtures (320×240 widget bounds,
+  conditional controls, Save/Cancel, reset and malformed-file protection).
+- The artifact validator accepted six synthetic in-memory layouts assembled
+  from the adapter fixture bytecode and templates, and rejected their missing
+  bootstrap classes. No mocks or fixture payloads enter the submitted build.
+- C11 tests compiled with `-Wall -Wextra -Werror` and passed for swap choice,
+  adaptive and forced fallbacks, driver reporting, timing arithmetic, bounded
+  mocked GL fence waits, unavailable Vulkan probes and Linux sidecar validation.
+- Static checks found all 124 vendored GLFW function names and 15 expected
+  platform accessor names. Compared with LWJGL generated sources: 114/114
+  (3.2.2), 117/117 (3.3.1), 117/117 (3.3.3), 118/118 (3.4.1), plus the 15
+  desktop names on 3.4.1. This is not a dynamic link or functional ABI test.
+- A separate scancode probe using [SDL 3.2.28 numeric scancodes](https://github.com/libsdl-org/SDL/blob/release-3.2.28/include/SDL3/SDL_scancode.h)
+  found 117 unique physical mappings, including the keypad, F1–F24 and menu.
+- 19 synthetic renderer metadata combinations passed; the current upstream
+  Celeritas target declarations parsed to the seven tracked overlaps. Stale,
+  modified and changed-matrix source **fixtures** were rejected. No actual renderer
+  was loaded, and the live Git source-check command still needs a networked clone.
+- The two workflow YAML documents parsed; this does not execute Actions or Gradle.
+
+The available Java 21 compiler module had no release symbol archive, so the
+offline Java pass used `-source`/`-target`, not target-platform API verification.
+Test doubles and synthetic files are created only inside temporary test trees.
+They are not dependencies, native binaries or packaged releases.
+
+## Build blockers and next checks
+
+The Gradle wrapper could not download Gradle 9.4.1 (`Network is unreachable`).
+The full and ports-only attempts stopped before plugin resolution. There was no
+usable SDL3/CMake desktop toolchain or JDK 25 in the test environment. The
+Stonecutter graph, actual dependency resolution, compiler output, tests requiring
+SDL, and native packaging are therefore **not verified**, even for the original
+four variants.
+
+On a networked build machine follow [the build instructions](../GITHUB_SETUP.md).
+Then execute [the renderer gate](RENDERERS.md) and [hardware comparison](PRESENTATION.md)
+for each target. Record regressions as unsupported until fixed. Do not infer
+direct scanout or better latency from a successful build or CPU swap timing.
+
+---
+## Historical: 0.7.0-alpha validation (2026-12-01)
+
+These results predate the native and Stonecutter changes. They do not validate 0.8.0.
 
 Completed locally on Linux x86-64:
 
@@ -18,7 +78,7 @@ Completed locally on Linux x86-64:
 
 Not validated: actual Minecraft launch with the new Forge/Fabric adapters,
 Forge's default-provider module-layer handoff, dedicated-server launches, modpack
-compatibility, real input-to-display latency, or Windows/macOS/ARM/BSD runtime.
+compatibility, real input-to-display latency, or Windows/macOS/ARM runtime.
 The Forge provider delegates to an actual Forge DisplayWindow instance so the
 module-read and loading-overlay handoffs remain owned by Forge. Another custom
 early-window provider leaves SDL inactive rather than switching libraries late.

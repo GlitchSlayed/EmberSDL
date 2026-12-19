@@ -6,7 +6,7 @@
 
 Experimental NeoForge 1.21.1 drop-in SDL backend.
 
-**Source archive setup:** start with [GITHUB_SETUP.md](GITHUB_SETUP.md) to import
+**Source archive setup:** start with [GITHUB_SETUP.md](../GITHUB_SETUP.md) to import
 this project and build the single unified JAR in GitHub Actions.
 
 ## Install
@@ -21,7 +21,7 @@ Remove the JAR to uninstall. Keep only one SDL Backport JAR installed.
 
 The local `*-linux-x86_64.jar` is experimental and built on Debian 13 (glibc 2.41);
 it is not suitable for older glibc distributions. It includes X11 and Wayland
-support. The nine-target unified release must be built by the supplied CI;
+support. The cross-platform release must be built by the supplied CI;
 Windows/macOS/ARM binaries have not been produced or validated in this workspace.
 Do not install `*-bootstrap-dev.jar`: it is a development build and may have no
 native binaries. A bundled library is not evidence of complete GLFW compatibility.
@@ -52,8 +52,7 @@ cmake --build native/build --parallel
 ./gradlew -PnativeRelease assembleRelease
 ```
 
-The unified release requires Linux/Windows/macOS on x86_64 and ARM64, plus
-FreeBSD/OpenBSD/NetBSD on x86_64, before packaging. `.github/workflows/native.yml` builds each on a
+The current release targets Linux/Windows/macOS on x86_64 and ARM64. `.github/workflows/native.yml` builds each on a
 native runner and assembles one JAR. For a local platform-only artifact, stage
 its binary and run `./gradlew -PnativePlatform=linux-x86_64 build`. Default
 `./gradlew build` emits a bootstrap-dev artifact. Never stage an offscreen-only
@@ -305,22 +304,9 @@ The intended release is **one `EmberSDL-1.21.1-<version>.jar`**, containing all
 libraries listed in `native/platforms.properties`. It chooses the native library
 automatically. End users do not choose an OS-specific Ember JAR or install SDL.
 
-The workflow builds six Linux/Windows/macOS targets and three native BSD VM
-targets, then merges their artifacts into that single JAR. Release packaging
-rejects missing or tiny payloads. A final CI check validates binary format and
-CPU architecture. BSD ARM64 and other unlisted architectures are not packaged.
-BSD support also requires a Minecraft launcher with working BSD-native LWJGL
-and other game dependencies: bundling SDL does not supply those upstream natives.
-X11 is the configured BSD display backend; BSD Wayland is not enabled by this
-workflow. These build paths have not yet run or been runtime validated.
-
-**Current availability:** only Linux x86-64 has been built locally. No completed
-unified JAR exists yet. The other eight native jobs must finish on their target
-runners. Do not rename a Linux artifact to make it look universal. To build in a
-project repository, run the **Drop-in release JAR** workflow and download its
-**EmberSDL-unified** artifact after all jobs pass. Local assembly after collecting
-all native libraries is `./gradlew -PnativeRelease check assembleRelease`.
-
+For the current six desktop payloads and ten loader outputs see
+[the build instructions](../GITHUB_SETUP.md). Earlier single-loader commands
+and benchmarks on this page are for historical context only.
 
 The flame logo supplied by GlitchSlayed is included in the Mods menu and Sodium
 settings header in its original colors. Its black background is preserved.

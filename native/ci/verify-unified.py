@@ -1,4 +1,5 @@
 """Reject missing, empty, wrong-format or wrong-architecture native payloads."""
+import argparse
 from pathlib import Path
 import struct
 import sys
@@ -6,7 +7,19 @@ import zipfile
 
 root=Path(__file__).resolve().parents[1]
 platforms=dict(line.split('=',1) for line in (root/'platforms.properties').read_text().splitlines() if line and not line.startswith('#'))
-with zipfile.ZipFile(sys.argv[1]) as jar:
+if not __debug__:
+    sys.exit("Run without -O to enable validation")
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('jar')
+parser.add_argument('--local-platform', choices=platforms)
+args = parser.parse_args()
+if args.local_platform:
+    platforms = {args.local_platform: platforms[args.local_platform]}
+with zipfile.ZipFile(args.jar) as jar:
+    expected={f'natives/{platform}/{filename}' for platform,filename in platforms.items()}
+    files=[name for name in jar.namelist() if name.startswith('natives/') and not name.endswith('/')]
+    assert set(files)==expected and len(files)==len(expected)==(1 if args.local_platform else 6), 'missing, stale or duplicate native payload'
+    assert jar.read('META-INF/ember-sdl/platforms.properties')==(root/'platforms.properties').read_bytes()
     for platform, filename in platforms.items():
         data=jar.read(f'natives/{platform}/{filename}')
         assert len(data)>=4096, f'{platform}: empty/truncated binary'
@@ -23,6 +36,6 @@ with zipfile.ZipFile(sys.argv[1]) as jar:
             assert data[:6]==b'\x7fELF\x02\x01', f'{platform}: not little-endian ELF64'
             assert struct.unpack_from('<H',data,18)[0]==(183 if arm else 62), f'{platform}: wrong CPU'
         print(f'OK {platform}: {len(data)} bytes')
-    if 'fabric.mod.json' not in jar.namelist():
+    if 'fabric.mod.json' not in jar.namelist() and 'META-INF/services/cpw.mods.modlauncher.api.ITransformationService' not in jar.namelist():
         assert jar.getinfo('META-INF/sdlbackport/companion.jar')
-print('PASS unified payload inventory and native formats (not runtime validation)')
+print('PASS', 'local' if args.local_platform else 'unified', 'payload inventory and native formats (not runtime validation)')

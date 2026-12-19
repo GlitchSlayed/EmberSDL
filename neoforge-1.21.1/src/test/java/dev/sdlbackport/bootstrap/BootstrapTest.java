@@ -13,7 +13,7 @@ public final class BootstrapTest {
         check(NativeBootstrap.platform("Mac OS X","aarch64").equals("macos-arm64"));
         check(NativeBootstrap.platform("Linux","x86_64").equals("linux-x86_64"));
         for(String bsd:new String[]{"FreeBSD","OpenBSD","NetBSD"}) {
-            check(NativeBootstrap.platform(bsd,"amd64").equals(bsd.toLowerCase(java.util.Locale.ROOT)+"-x86_64"));
+            try {NativeBootstrap.platform(bsd,"amd64");throw new AssertionError();}catch(IllegalStateException expected){}
             try {NativeBootstrap.platform(bsd,"aarch64");throw new AssertionError();}catch(IllegalStateException expected){}
         }
         try {NativeBootstrap.platform("Linux","riscv64");throw new AssertionError();}catch(IllegalStateException expected){}

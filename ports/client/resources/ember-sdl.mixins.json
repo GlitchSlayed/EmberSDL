@@ -1,0 +1,9 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "package": "dev.sdlbackport.mixin",
+  "compatibilityLevel": "${mixin_level}",
+  "client": ["InputBatchMixin", "EventPollMixin"],
+  "injectors": { "defaultRequire": 0 },
+  "plugin": "dev.sdlbackport.EmberMixinPlugin"
+}

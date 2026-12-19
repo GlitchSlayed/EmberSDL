@@ -1,0 +1,26 @@
+// A stale native/dist directory must never silently add an unsupported OS or tool.
+def platforms = new Properties()
+rootProject.file('native/platforms.properties').withInputStream { platforms.load(it) }
+def allowed = platforms.collect { key, value -> "${key}/${value}".toString() }
+def localPlatform = providers.gradleProperty('ember.localPlatform').orNull
+if (localPlatform != null) {
+    if (providers.gradleProperty('nativeRelease').isPresent() || !platforms.containsKey(localPlatform))
+        throw new GradleException('Local native packaging needs one known desktop platform and no -PnativeRelease')
+    allowed = [localPlatform + '/' + platforms.getProperty(localPlatform)]
+}
+def nativeDir = localPlatform == null ? 'native/dist' : 'native/build-desktop/staged'
+tasks.named('jar') {
+    from(rootProject.file(nativeDir)) {
+        into 'natives'
+        include allowed
+        includeEmptyDirs = false
+    }
+    from(rootProject.file('native/platforms.properties')) { into 'META-INF/ember-sdl' }
+    from(rootProject.file('LICENSE'))
+    from(rootProject.file('native/licenses')) { into 'META-INF/licenses' }
+    if (providers.gradleProperty('nativeRelease').isPresent()) dependsOn rootProject.tasks.named('verifyReleaseNatives')
+}
+tasks.withType(Jar).configureEach {
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+}
