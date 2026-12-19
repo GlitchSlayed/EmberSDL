@@ -53,3 +53,6 @@ logs/
 /versions/neoforge-*/
 __pycache__/
 *.pyc
+
+# CI-produced release inventory.
+/ember-release.json

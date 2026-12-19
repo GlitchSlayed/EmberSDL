@@ -1,7 +1,15 @@
 # 0.8.0-alpha.1 validation • 2026-12-19
 
-**Source candidate only.** No new mod JARs, native release binaries, CI runs,
-real client launches or latency improvements have been verified for this version.
+**CI packages are available, not a game-tested release.** The
+[Linux source workflow](https://github.com/GlitchSlayed/EmberSDL/actions/runs/50536082473)
+passed six native suites and the offscreen LWJGL bridge on 3.2.2, 3.3.1, 3.3.3,
+and 3.4.1. The [packaging workflow](https://github.com/GlitchSlayed/EmberSDL/actions/runs/50536082529)
+built all ten targets with Gradle and all six desktop libraries then checked
+the 60 native payloads, loader metadata, mappings and class levels. Neither
+run launched Minecraft, validated graphics drivers or measured latency.
+No GitHub or Modrinth release was published as part of these checks.
+
+The table below records the initial source-only evidence, before those CI runs.
 
 | Nodes | Evidence for this revision | Not yet verified |
 |---|---|---|
@@ -41,7 +49,7 @@ offline Java pass used `-source`/`-target`, not target-platform API verification
 Test doubles and synthetic files are created only inside temporary test trees.
 They are not dependencies, native binaries or packaged releases.
 
-## Build blockers and next checks
+## Initial local build blockers and next checks
 
 The Gradle wrapper could not download Gradle 9.4.1 (`Network is unreachable`).
 The full and ports-only attempts stopped before plugin resolution. There was no

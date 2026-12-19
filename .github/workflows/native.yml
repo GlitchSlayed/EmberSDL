@@ -48,6 +48,8 @@ jobs:
           if-no-files-found: error
   jar:
     needs: [native]
+    outputs:
+      modrinth_matrix: ${{ steps.modrinth.outputs.matrix }}
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     steps:
@@ -74,16 +76,45 @@ jobs:
         run: ./gradlew --console=plain -PnativeRelease build assembleRelease
       - name: Verify all ten outputs and their six native payloads
         run: python3 tools/verify-artifacts.py --release
+      - name: Record exact verified JARs for Modrinth
+        id: modrinth
+        run: |
+          version=$(sed -n 's/^mod_version=//p' gradle.properties)
+          test -n "$version"
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "Tag $GITHUB_REF_NAME does not match the Gradle version v$version."
+            exit 1
+          fi
+          rows="$RUNNER_TEMP/ember-modrinth-rows.jsonl"
+          : > "$rows"
+          while IFS='=' read -r module _; do
+            [[ -z "$module" || "$module" == \#* ]] && continue
+            loader=${module%%-*}
+            mc=${module#*-}
+            case "$loader" in fabric|forge|neoforge) ;; *) exit 1;; esac
+            [[ "$mc" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]
+            file="$module/build/libs/EmberSDL-$mc-$loader-$version.jar"
+            test -f "$file"
+            hash=$(sha512sum -- "$file")
+            size=$(stat -c '%s' "$file")
+            jq -nc --arg module "$module" --arg loader "$loader" --arg mc "$mc" \
+              --arg file "$file" --arg sha512 "${hash%% *}" --argjson size "$size" \
+              '{module:$module,loader:$loader,mc:$mc,file:$file,sha512:$sha512,size:$size}' >> "$rows"
+          done < gradle/targets.properties
+          jq -es 'length > 0 and length == (unique_by(.module) | length)' "$rows" >/dev/null
+          jq -s --arg version "$version" '{version:$version,targets:.}' "$rows" > ember-release.json
+          printf 'matrix=%s\n' "$(jq -sc '{include:.}' "$rows")" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: EmberSDL-ten-variants-unified-OS
           compression-level: 0 # JARs are already compressed
           path: |
+            ember-release.json
             *-*/build/libs/EmberSDL-*.jar
             !*-*/build/libs/EmberSDL-*-sources.jar
             !*-*/build/libs/EmberSDL-*-dev.jar
           if-no-files-found: error
-  # Keep the existing public release allowlist until the new client rows pass.
+  # Preserve the existing GitHub Releases allowlist.
   github_release:
     needs: [jar]
     permissions:
@@ -108,29 +139,78 @@ jobs:
   modrinth:
     needs: [jar]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    environment: modrinth
     runs-on: ubuntu-22.04
+    timeout-minutes: 15
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - {module: forge-1.20.1, loader: forge, mc: '1.20.1', label: 'Forge 1.20.1'}
-          - {module: fabric-1.20.1, loader: fabric, mc: '1.20.1', label: 'Fabric 1.20.1'}
-          - {module: neoforge-1.21.1, loader: neoforge, mc: '1.21.1', label: 'NeoForge 1.21.1'}
-          - {module: fabric-1.21.1, loader: fabric, mc: '1.21.1', label: 'Fabric 1.21.1'}
+      max-parallel: 2
+      matrix: ${{ fromJSON(needs.jar.outputs.modrinth_matrix) }}
     steps:
+      - name: Verify project and preflight all Modrinth versions
+        id: preflight
+        env:
+          MODRINTH_TOKEN: ${{ secrets.MODRINTH_TOKEN }}
+          MODRINTH_PROJECT_ID: ${{ vars.MODRINTH_PROJECT_ID }}
+          RELEASE_MATRIX: ${{ needs.jar.outputs.modrinth_matrix }}
+          RELEASE_ROW: ${{ matrix.module }}
+          VERSION_TYPE: ${{ contains(github.ref_name, '-alpha') && 'alpha' || (contains(github.ref_name, '-') && 'beta' || 'release') }}
+        run: |
+          : "${MODRINTH_TOKEN:?Add MODRINTH_TOKEN to the protected modrinth environment.}"
+          project=${MODRINTH_PROJECT_ID:-qJjN89ho}
+          [[ "$project" =~ ^[A-Za-z0-9]{8}$ ]]
+          [[ "$MODRINTH_TOKEN" != *$'\n'* && "$MODRINTH_TOKEN" != *$'\r'* ]]
+          modrinth_get() {
+            printf 'Authorization: %s\n' "$MODRINTH_TOKEN" |
+              curl -q --fail --silent --show-error --proto '=https' --max-time 30 \
+                --user-agent 'GlitchSlayed/EmberSDL (GitHub Actions release)' \
+                --header @- "https://api.modrinth.com/v2/project/$project$1"
+          }
+          if ! modrinth_get '' | jq -e --arg project "$project" '.id == $project' >/dev/null; then
+            echo "Cannot verify the configured Modrinth project. Check its ID and the token's PROJECT_READ scope."
+            exit 1
+          fi
+          versions=$(modrinth_get /version)
+          skip=$(jq -er --argjson matrix "$RELEASE_MATRIX" --arg tag "$GITHUB_REF_NAME" \
+            --arg module "$RELEASE_ROW" --arg project "$project" --arg kind "$VERSION_TYPE" '
+            . as $versions |
+            [$matrix.include[] | . as $row |
+             ($tag + "-" + $row.loader + "-" + $row.mc) as $number |
+             [$versions[] | select(.version_number == $number)] as $matches |
+             if ($matches | length) == 0 then {module:$row.module,skip:"false"}
+             elif ($matches | length) == 1 and
+               ($matches[0] |
+                 .project_id == $project and .status == "listed" and .version_type == $kind and
+                 .loaders == [$row.loader] and .game_versions == [$row.mc] and
+                 ([.files[] | select(.primary)] |
+                  length == 1 and .[0].hashes.sha512 == $row.sha512 and
+                  .[0].size == $row.size and
+                  .[0].filename == ($row.file | split("/") | last)))
+             then {module:$row.module,skip:"true"}
+             else error("Existing Modrinth version conflicts with verified JAR or metadata: " + $number)
+             end] | map(select(.module == $module)) | .[0].skip
+          ' <<< "$versions")
+          printf 'project=%s\nskip=%s\nversion_type=%s\n' "$project" "$skip" "$VERSION_TYPE" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: steps.preflight.outputs.skip != 'true'
         with:
           name: EmberSDL-ten-variants-unified-OS
           path: release
+      - name: Verify the selected JAR SHA-512
+        if: steps.preflight.outputs.skip != 'true'
+        env:
+          JAR: ${{ matrix.file }}
+          SHA512: ${{ matrix.sha512 }}
+        run: printf '%s  %s\n' "$SHA512" "release/$JAR" | sha512sum --check --strict
       - uses: Kira-NT/mc-publish@c23376546a97f5ba7984e94445da359459b14419 # v3
+        if: steps.preflight.outputs.skip != 'true'
         with:
-          modrinth-id: qJjN89ho
+          modrinth-id: ${{ steps.preflight.outputs.project }}
           modrinth-token: ${{ secrets.MODRINTH_TOKEN }}
-          files: |
-            release/${{ matrix.module }}/build/libs/EmberSDL-*.jar
-            !release/${{ matrix.module }}/build/libs/EmberSDL-*-sources.jar
+          modrinth-retry-attempts: '1' # Retry the job to recheck the version and hash.
+          files: release/${{ matrix.file }}
           loaders: ${{ matrix.loader }}
           game-versions: ${{ matrix.mc }}
           version: ${{ github.ref_name }}-${{ matrix.loader }}-${{ matrix.mc }}
-          name: EmberSDL ${{ github.ref_name }} (${{ matrix.label }})
-          version-type: ${{ contains(github.ref_name, '-alpha') && 'alpha' || (contains(github.ref_name, '-beta') && 'beta' || 'release') }}
+          name: EmberSDL ${{ github.ref_name }} (${{ matrix.loader }} ${{ matrix.mc }})
+          version-type: ${{ steps.preflight.outputs.version_type }}

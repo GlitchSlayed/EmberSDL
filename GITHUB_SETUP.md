@@ -24,45 +24,31 @@ compiled mods or prebuilt desktop payloads.
 
 ## Local build
 
-Run the wrapper on JDK 21. Install JDK 25 as well for the latest game nodes;
-Gradle toolchain discovery is enabled. Gradle 9.4.1, Stonecutter 0.9.7, loader
-APIs, the mapped workspaces and the pinned SDL sources require network access or
-a suitable cache. Python tools use 3.11+ (including `tomllib`). Native compilation
-needs Git, CMake 3.22+ and a C11 compiler; macOS also needs the Apple SDK and
-Objective-C. Use a host-matching compiler/SDK. Linux needs X11, Wayland,
-libdecor, xkbcommon, EGL and GL development packages. The exact Ubuntu packages
-are in [the native workflow](.github/workflows/native.yml).
+Run the Gradle wrapper on JDK 21. Install JDK 25 as well for the 26.1.2
+targets. The first build requires the wrapper distribution, Stonecutter
+0.9.7, loader dependencies and mapped workspaces, or an existing cache.
 
 ```sh
-python3 tools/check-offline.py
-python3 tools/build-local.py forge-1.18.2
-# Other examples:
-python3 tools/build-local.py neoforge-26.1.2
-python3 tools/build-local.py fabric-1.16.5
+./gradlew projects
+./gradlew :fabric-1.21.1:build
+./gradlew build
+# Fast target-only example for the lightweight adapter projects:
+./gradlew -Pember.portsOnly=true :fabric-26.1.2:build
 ```
 
-Each helper run stages the host binary separately, verifies its format and CPU,
-and checks the requested loader's final metadata / class layout under
-`<node>/build/libs/`. These are `-local` JARs for one host. Use a clean checkout;
-the verifier rejects ambiguous leftover JARs. It does not launch a client.
+Use `gradlew.bat` on Windows. The module names in [gradle/targets.properties](gradle/targets.properties)
+are the task prefixes; artifacts go to `<module>/build/libs/`.
+The [README](README.md#build-with-stonecutter) shows how to stage a matching
+CMake-built native and include it with `-Pember.localPlatform`. A Java-only
+build cannot run without a compatible desktop payload. Each local JAR covers
+one host, while a unified release JAR requires all six native libraries.
 
-To inspect/build the graph without building native libraries:
-
-```sh
-sh gradlew projects
-sh gradlew build :common:prepareBridgeSmoke
-python3 tools/verify-artifacts.py
-# Faster: six adapter nodes only, no full mapped game workspaces
-sh gradlew -Pember.portsOnly=true build
-python3 tools/verify-artifacts.py --ports-only
-# Individual example
-sh gradlew -Pember.portsOnly=true :fabric-26.1.2:build
-```
-
-Use `gradlew.bat` on Windows. A bare Java build packages only allowed files
-already present in `native/dist`; without a native binary it cannot run.
-The six bridge nodes use a Java-only compile classpath, not a development
-Minecraft launch environment. Test the packaged JAR in a real loader profile.
+Desktop compilation needs Git, CMake 3.22+, a C11 compiler, and the platform's
+development packages. macOS needs the Apple SDK and Objective-C. Linux needs
+X11, Wayland, libdecor, xkbcommon, EGL and GL headers; the exact Ubuntu package
+list is in [the native workflow](.github/workflows/native.yml). Test a
+packaged JAR through the real loader; the six lightweight adapter targets
+do not configure a development Minecraft launcher.
 
 ## Linux offscreen suite
 
@@ -96,9 +82,21 @@ python3 tools/verify-artifacts.py --release
   `EmberSDL-ten-variants-unified-OS`. PE, Mach-O and ELF headers and CPU type
   are checked, not driver functionality. An ordinary manual workflow run does
   not trigger tag publication.
-- The existing `v*` tag jobs publish only the original four targets to GitHub and
-  Modrinth. Do not tag a release until the real native, loader, renderer and
-  hardware tests pass. No new target is published merely by adding it to the
-  Stonecutter manifest.
+- The existing GitHub Releases job still publishes only the original four
+  variants. Modrinth uses a separate protected `modrinth` environment and
+  requires approval on a `v*` tag push that matches `mod_version`. Branch pushes,
+  PRs and manual runs never publish.
+- Before the first approved Modrinth release, add `MODRINTH_TOKEN` under
+  **Settings → Environments → modrinth → Environment secrets**. Use a
+  Modrinth account allowed to publish EmberSDL with `VERSION_CREATE`,
+  `PROJECT_READ` and `VERSION_READ` scopes. Do not put the token in source,
+  logs or a repo-wide secret. The configured project ID defaults to
+  `qJjN89ho`; if your Modrinth dashboard shows a different ID, set the
+  `MODRINTH_PROJECT_ID` environment variable there.
+- The Gradle target list supplies all ten exact Modrinth version rows. The
+  workflow reuses the packaging job's universal JARs, checks project access and
+  conflicting version numbers, and verifies each JAR's SHA-512 before sending
+  it. Identical versions are skipped on rerun. CI packaging does not certify
+  live-game, modpack or hardware compatibility.
 
 See [validation](docs/VALIDATION.md) for the scope of tests on this source snapshot.

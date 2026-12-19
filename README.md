@@ -6,9 +6,9 @@ An experimental **OpenGL** window, input and presentation backend for Minecraft 
 Ember implements the GLFW entry points used by LWJGL over a shared SDL3 native library.
 It does not replace the renderer, change Minecraft's FPS cap or require a graphics mod.
 
-**0.8.0-alpha.1 is a source candidate, not a tested release.** The original four builds
-and six new adapters now share one Stonecutter graph. No installable JAR or in-game
-benchmark is included. See [validation](docs/VALIDATION.md) for what actually ran.
+**0.8.0-alpha.1 is experimental.** The original four builds and six new adapters
+share one Stonecutter graph. CI builds and verifies their packages, but has not
+tested live Minecraft clients or in-game latency. See [validation](docs/VALIDATION.md).
 
 ## Choose one client
 
@@ -31,20 +31,42 @@ LWJGL libraries, a suitable driver and a matching JVM architecture. Install only
 the corresponding JAR in a disposable client profile's `mods` directory. Do not
 install `common`, the embedded companion, a sources JAR or an unstaged local build.
 
-## Try it from source
+## Build with Stonecutter
 
-On a machine with CMake 3.22+, desktop development headers, Git, a native compiler,
-Python 3.11+, JDK 21 and a Java 25 toolchain for 26.1.2:
+Install Git and **JDK 21** to run Gradle. Install **JDK 25** as well for
+Minecraft **26.1.2** or the full matrix. Gradle detects installed JDKs; if it
+misses Java 25, point `JAVA_HOME_25_X64` to that JDK on x86-64, or set
+`org.gradle.java.installations.paths` for your architecture.
 
 ```sh
-python3 tools/check-offline.py
-python3 tools/build-local.py fabric-26.1.2  # substitute any node from gradle/targets.properties
+git clone https://github.com/GlitchSlayed/EmberSDL.git
+cd EmberSDL
+./gradlew projects                   # list the Stonecutter targets
+./gradlew :fabric-1.21.1:build         # build one loader + Minecraft version
+./gradlew build                       # build all ten targets
 ```
 
-The second command builds SDL and the shim for the host, stages only that desktop
-payload, invokes the Gradle wrapper and inspects the resulting local JAR. It needs
-dependency downloads and is not an offline or cross-platform release build. For the
-complete graph, CI, checks or import see [GITHUB_SETUP.md](GITHUB_SETUP.md).
+Use `gradlew.bat` on Windows. Replace `fabric-1.21.1` with a name from
+`./gradlew projects` or [the target list](gradle/targets.properties). To build
+one of the six lightweight adapters without configuring the four mapped targets,
+use `./gradlew -Pember.portsOnly=true :fabric-26.1.2:build`.
+
+JARs land in `<target>/build/libs/`. A plain build produces `-local.jar` files
+and does not compile SDL. **To test one locally, first bundle a matching native
+library.** For example, on Linux x86-64 with CMake 3.22+, a C compiler and the
+[X11/Wayland/OpenGL development packages](GITHUB_SETUP.md):
+
+```sh
+cmake -S native -B native/build-desktop -DCMAKE_BUILD_TYPE=Release
+cmake --build native/build-desktop --parallel
+mkdir -p native/build-desktop/staged/linux-x86_64
+cp native/build-desktop/libglfw_sdl.so native/build-desktop/staged/linux-x86_64/
+./gradlew -Pember.localPlatform=linux-x86_64 :fabric-1.21.1:build
+```
+
+A CI release JAR instead bundles all six native targets for its game/loader
+pair. For the native filenames, other platforms, and release packaging, see
+[the build guide](GITHUB_SETUP.md). Use a fresh test profile.
 
 ## Configure and recover
 
