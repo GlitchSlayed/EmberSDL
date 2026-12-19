@@ -97,11 +97,11 @@ jobs:
             test -f "$file"
             hash=$(sha512sum -- "$file")
             size=$(stat -c '%s' "$file")
-            jq -nc --arg module "$module" --arg loader "$loader" --arg mc "$mc" \
+            jq -nc --arg target "$module" --arg loader "$loader" --arg mc "$mc" \
               --arg file "$file" --arg sha512 "${hash%% *}" --argjson size "$size" \
-              '{module:$module,loader:$loader,mc:$mc,file:$file,sha512:$sha512,size:$size}' >> "$rows"
+              '{target:$target,loader:$loader,mc:$mc,file:$file,sha512:$sha512,size:$size}' >> "$rows"
           done < gradle/targets.properties
-          jq -es 'length > 0 and length == (unique_by(.module) | length)' "$rows" >/dev/null
+          jq -es 'length > 0 and length == (unique_by(.target) | length)' "$rows" >/dev/null
           jq -s --arg version "$version" '{version:$version,targets:.}' "$rows" > ember-release.json
           printf 'matrix=%s\n' "$(jq -sc '{include:.}' "$rows")" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -153,7 +153,7 @@ jobs:
           MODRINTH_TOKEN: ${{ secrets.MODRINTH_TOKEN }}
           MODRINTH_PROJECT_ID: ${{ vars.MODRINTH_PROJECT_ID }}
           RELEASE_MATRIX: ${{ needs.jar.outputs.modrinth_matrix }}
-          RELEASE_ROW: ${{ matrix.module }}
+          RELEASE_ROW: ${{ matrix.target }}
           VERSION_TYPE: ${{ contains(github.ref_name, '-alpha') && 'alpha' || (contains(github.ref_name, '-') && 'beta' || 'release') }}
         run: |
           : "${MODRINTH_TOKEN:?Add MODRINTH_TOKEN to the protected modrinth environment.}"
@@ -172,12 +172,12 @@ jobs:
           fi
           versions=$(modrinth_get /version)
           skip=$(jq -er --argjson matrix "$RELEASE_MATRIX" --arg tag "$GITHUB_REF_NAME" \
-            --arg module "$RELEASE_ROW" --arg project "$project" --arg kind "$VERSION_TYPE" '
+            --arg target "$RELEASE_ROW" --arg project "$project" --arg kind "$VERSION_TYPE" '
             . as $versions |
             [$matrix.include[] | . as $row |
              ($tag + "-" + $row.loader + "-" + $row.mc) as $number |
              [$versions[] | select(.version_number == $number)] as $matches |
-             if ($matches | length) == 0 then {module:$row.module,skip:"false"}
+             if ($matches | length) == 0 then {target:$row.target,skip:"false"}
              elif ($matches | length) == 1 and
                ($matches[0] |
                  .project_id == $project and .status == "listed" and .version_type == $kind and
@@ -186,9 +186,9 @@ jobs:
                   length == 1 and .[0].hashes.sha512 == $row.sha512 and
                   .[0].size == $row.size and
                   .[0].filename == ($row.file | split("/") | last)))
-             then {module:$row.module,skip:"true"}
+             then {target:$row.target,skip:"true"}
              else error("Existing Modrinth version conflicts with verified JAR or metadata: " + $number)
-             end] | map(select(.module == $module)) | .[0].skip
+             end] | map(select(.target == $target)) | .[0].skip
           ' <<< "$versions")
           printf 'project=%s\nskip=%s\nversion_type=%s\n' "$project" "$skip" "$VERSION_TYPE" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
